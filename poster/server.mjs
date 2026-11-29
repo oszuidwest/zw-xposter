@@ -272,8 +272,9 @@ function acknowledgeNotice(page) {
     'acknowledged an X notice');
 }
 
-// Polls retry every few minutes, so an unclear page gets one screenshot until the check is clear again.
-let sessionUnclear = false;
+// Polls retry every few minutes, so an unclear page gets one screenshot, and every error until the
+// check is clear again names that one.
+let unclearShot = '';
 // X serves its legacy web client and its new one (x-web) side by side; each selector below accepts both.
 let servedClient = '';
 
@@ -304,15 +305,14 @@ async function isLoggedIn(page) {
   const signedOut = (await login.count()) > 0;
   // The account is read again, so an avatar that renders between the reads makes the result unclear.
   if (signedIn !== signedOut && signedIn === (await account.count()) > 0) {
-    sessionUnclear = false;
+    unclearShot = '';
     await logServedClient(page);
     return signedIn;
   }
   let shown = signedIn ? 'both the account and a login prompt' : 'neither the account nor a login prompt';
   if (signedIn !== signedOut) shown = 'an account button that changed during the check';
-  const shot = sessionUnclear ? '' : ` (screenshot: ${await screenshot(page, 'session')})`;
-  sessionUnclear = true;
-  throw new Error(`session unclear: ${shown} on ${page.url()}; not logging in again, X may have changed the page${shot}`);
+  unclearShot ||= ` (screenshot: ${await screenshot(page, 'session')})`;
+  throw new Error(`session unclear: ${shown} on ${page.url()}; not logging in again, X may have changed the page${unclearShot}`);
 }
 
 async function checkSession(page) {

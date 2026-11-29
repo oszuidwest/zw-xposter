@@ -67,9 +67,14 @@ test('the session check logs in again only after a clear logout; a login code sc
   const unclear = (await recent()).error;
   assert.match(unclear, /^session unclear: neither the account nor a login prompt on https:\/\/x\.com\/home.*\(screenshot: /);
   assert.partialDeepStrictEqual(await ready(), { loggedIn: false, sessionError: unclear });
-  // Contradicting signals are unclear too, and a page that stays unclear gets no new screenshot.
+  // Contradicting signals are unclear too. A page that stays unclear gets no new screenshot,
+  // and /ready keeps naming the first one.
   home = '<button><img alt="@fixture_account"></button><a href="/login">Inloggen</a>';
-  assert.match((await recent()).error, /^session unclear: both the account and a login prompt on [^(]*$/);
+  const shot = unclear.match(/ \(screenshot: [^)]+\)$/)[0];
+  const stillUnclear = (await recent()).error;
+  assert.match(stillUnclear, /^session unclear: both the account and a login prompt on /);
+  assert.ok(stillUnclear.endsWith(shot), stillUnclear);
+  assert.equal((await ready()).sessionError, stillUnclear);
   assert.equal(await hasToken(), false);
   // Logged out, the new client redirects /home to a landing page with this link; the fixture serves it at /home.
   home = '<a href="/i/jf/onboarding/web?mode=login&amp;redirect_after_login=%2F">Inloggen</a>';
