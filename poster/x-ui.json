@@ -5,7 +5,9 @@
   "noticeAcknowledgePattern": "^(Got it|Begrepen)$",
   "mediaUploadFailedPattern": "^(Some of your media failed to upload|Een deel van je media kon niet worden geüpload)\\.?$",
   "captionUploadPattern": "^(Upload caption file|Ondertitelbestand).*\\.srt",
-  "captionDonePattern": "^(Done|Gereed)$",
-  "captionRemovePattern": "^(Remove captions|Bijschriften verwijderen)$",
-  "captionAttachedPattern": "^(Dutch|Nederlands|Captions|Transcripties)$"
+  "captionDonePattern": "^(Done|Gereed|Save|Opslaan)$",
+  "captionRemovePattern": "^(Remove captions|Bijschriften verwijderen|Ondertitels verwijderen)$",
+  "captionAttachedPattern": "^(Dutch|Nederlands|Captions|Transcripties|video\\.nl\\.srt)$",
+  "postButtonPattern": "^(Post|Posten|Reply|Beantwoorden)$",
+  "discardDraftPattern": "^(Discard|Verwijderen)$"
 }

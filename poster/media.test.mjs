@@ -53,14 +53,15 @@ function uploadFixture({ selectError, image = false } = {}) {
     locator(selector) {
       return { first: () => ({
         async setInputFiles(file) {
-          assert.equal(selector, 'input[data-testid="fileInput"]');
+          assert.equal(selector, 'input[data-testid="fileInput"], input[type="file"]:not([accept*=".srt"])');
           if (image) assert.equal(file.buffer.toString(), 'image');
           else assert.equal(file, '/tmp/fixture.mp4');
           selected.resolve();
           if (selectError) throw selectError;
         },
         async waitFor() {
-          assert.equal(selector, `[data-testid="attachments"] ${image ? 'img' : 'video'}`);
+          const kind = image ? 'img' : 'video';
+          assert.equal(selector, `[data-testid="attachments"] ${kind}, [data-media-tile] ${kind}`);
           previews++;
         },
       }) };

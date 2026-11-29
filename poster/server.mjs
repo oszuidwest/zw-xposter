@@ -66,6 +66,8 @@ const LOGIN_CODE = new RegExp(xUI.loginCodePattern, 'i');
 const LOGIN_ERROR = new RegExp(xUI.loginErrorPattern, 'i');
 const NOTICE_ACKNOWLEDGE = new RegExp(xUI.noticeAcknowledgePattern, 'i');
 const MEDIA_UPLOAD_FAILED = new RegExp(xUI.mediaUploadFailedPattern, 'i');
+const POST_BUTTON = new RegExp(xUI.postButtonPattern, 'i');
+const DISCARD_DRAFT = new RegExp(xUI.discardDraftPattern, 'i');
 const STATUS_URL = /^https:\/\/x\.com\/(\w{1,15})\/status\/(\d+)$/;
 
 let context;
@@ -267,14 +269,27 @@ function acknowledgeNotice(page) {
 
 // Polls retry every few minutes, so an unclear page gets one screenshot until the check is clear again.
 let sessionUnclear = false;
+// X serves its legacy web client and its new one (x-web) side by side; each selector below accepts both.
+let servedClient = '';
+
+// x-web has almost no test IDs; its account button holds the avatar with the handle as alt text.
+function accountButton(page) {
+  return page.locator(`[data-testid="SideNav_AccountSwitcher_Button"], button img[alt="@${USERNAME}" i]`).filter({ visible: true });
+}
+
+// Logged once per change, so the logs show when the legacy client is gone.
+async function logServedClient(page) {
+  const client = (await page.locator('script[src*="/x-web/"]').count()) ? 'x-web' : 'legacy';
+  if (client !== servedClient) log(`X serves its ${client} web client`);
+  servedClient = client;
+}
 
 // Throws unless the page shows either the account or a login prompt, so only a clear logout
 // leads to a token restore or a password login.
 async function isLoggedIn(page) {
   await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded' });
-  // X's new web client has almost no test IDs; its account button holds the avatar with the handle as alt text.
-  // Logged out, it redirects /home to a landing page that links to its onboarding flow.
-  const account = page.locator(`[data-testid="SideNav_AccountSwitcher_Button"], button img[alt="@${USERNAME}" i]`).filter({ visible: true });
+  // Logged out, x-web redirects /home to a landing page that links to its onboarding flow.
+  const account = accountButton(page);
   const login = page.locator('input[name="username_or_email"], a[href="/login"], a[href="/i/flow/login"], a[href^="/i/jf/onboarding/web?mode=login"]').filter({ visible: true });
   await account.or(login).first().waitFor({ timeout: 20_000 }).catch(() => {});
   // The banner renders a moment after the page.
@@ -285,6 +300,7 @@ async function isLoggedIn(page) {
   // The account is read again, so an avatar that renders between the reads makes the result unclear.
   if (signedIn !== signedOut && signedIn === (await account.count()) > 0) {
     sessionUnclear = false;
+    await logServedClient(page);
     return signedIn;
   }
   let shown = signedIn ? 'both the account and a login prompt' : 'neither the account nor a login prompt';
@@ -441,23 +457,34 @@ function ownStatusID(url) {
 async function resetComposer(page, throwIfGone) {
   throwIfGone();
   await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded' });
-  await page.locator('[data-testid="SideNav_AccountSwitcher_Button"]').waitFor({ timeout: X_WAIT_MS });
+  await accountButton(page).first().waitFor({ timeout: X_WAIT_MS });
   if (await page.locator(`[role="dialog"]:visible, ${ANY_ATTACHMENT}`).count()) {
     throw new Error('composer recovery could not be verified');
   }
   throwIfGone();
 }
 
+// x-web's composer is a dialog without aria-modal around a plain textarea.
 function composer(page) {
-  const dialog = page.locator('[role="dialog"][aria-modal="true"]').filter({ has: page.locator('[data-testid="tweetTextarea_0"]') });
-  return { dialog, box: dialog.locator('[data-testid="tweetTextarea_0"]').first() };
+  const dialog = page.locator('[role="dialog"][aria-modal="true"]').filter({ has: page.locator('[data-testid="tweetTextarea_0"]') })
+    .or(page.locator('[role="dialog"]:not([aria-modal])').filter({ has: page.locator('textarea') }));
+  return { dialog, box: dialog.locator('[data-testid="tweetTextarea_0"], textarea').first() };
 }
+
+// x-web's Post button has no test ID or label, only its text: Post, or Beantwoorden for a reply.
+function postButton(dialog, state = '') {
+  return dialog.locator(`[data-testid="tweetButton"]${state}`)
+    .or(dialog.locator(`button${state}`).filter({ hasText: POST_BUTTON }))
+    .first();
+}
+const ENABLED = ':not([aria-disabled="true"]):not([disabled])';
 
 // Close the open composer without saving a draft.
 async function discardComposer(page, dialog) {
   await page.keyboard.press('Escape');
-  // "Save post?" sheet: confirm saves a draft, cancel discards.
-  await humanClick(page, page.locator('[data-testid="confirmationSheetCancel"]'));
+  // "Save post?" sheet: confirm saves a draft, cancel (x-web: Verwijderen) discards.
+  await humanClick(page, page.locator('[data-testid="confirmationSheetCancel"]')
+    .or(page.getByRole('dialog').getByRole('button', { name: DISCARD_DRAFT })).first());
   await dialog.waitFor({ state: 'detached', timeout: 15_000 });
 }
 
@@ -468,7 +495,7 @@ async function publish(page, dialog, signal, { throwIfGone, clicked, inReplyTo }
   // A failed click can leave this rejection unawaited.
   response.catch(() => {});
   try {
-    await humanClick(page, dialog.locator('[data-testid="tweetButton"]'), { throwIfCancelled: throwIfGone, onPress: clicked });
+    await humanClick(page, postButton(dialog), { throwIfCancelled: throwIfGone, onPress: clicked });
     const body = await (await response).json();
     const result = parseCreateTweetResponse(body, USERNAME, { inReplyTo });
     await dialog.waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
@@ -543,7 +570,7 @@ async function createPost({ text, image, dryRun, skipCaptions }, signal, videoFi
         await pause(1000, 3000);
       }
 
-      await humanClick(page, page.locator('[data-testid="SideNav_NewTweet_Button"]'));
+      await humanClick(page, page.locator('[data-testid="SideNav_NewTweet_Button"], a[href="/compose/post"]').filter({ visible: true }).first());
       const { dialog, box } = composer(page);
       await box.waitFor();
       if (await dialog.locator(ANY_ATTACHMENT).count()) {
@@ -574,7 +601,7 @@ async function createPost({ text, image, dryRun, skipCaptions }, signal, videoFi
         await mediaOperation('image', () => uploadImage(page, dialog, image, { throwIfCancelled: throwIfGone }));
       }
 
-      await dialog.locator('[data-testid="tweetButton"]:not([aria-disabled="true"]):not([disabled])').waitFor({ timeout: 60_000 });
+      await postButton(dialog, ENABLED).waitFor({ timeout: 60_000 });
       // Allow delayed overlays and attachment changes to appear before the final checks.
       await settle(1500, 4000);
       await acknowledgeNotice(page);
@@ -636,12 +663,16 @@ async function createReply({ text, inReplyTo, dryRun }, signal) {
     throwIfGone();
     await page.goto(`https://x.com/${USERNAME}/status/${id}`, { waitUntil: 'domcontentloaded' });
     // Its timestamp links to the post itself; replies below link to their own IDs.
-    const post = page.locator('article[data-testid="tweet"]').filter({ has: page.locator(`a[href$="/status/${id}" i] time`) }).first();
+    // x-web has no time element, but only the post's own reply action targets its ID.
+    const replyAction = page.locator(`[data-engagement-action="reply"] a[href$="/compose/post?in_reply_to=${id}"]`);
+    const post = page.locator('article[data-testid="tweet"]').filter({ has: page.locator(`a[href$="/status/${id}" i] time`) })
+      .or(page.locator('article').filter({ has: replyAction }))
+      .first();
     await post.waitFor();
     await pause(1500, 4000);
     throwIfGone();
 
-    await humanClick(page, post.locator('[data-testid="reply"]'));
+    await humanClick(page, post.locator('[data-testid="reply"]').or(replyAction).first());
     const { dialog, box } = composer(page);
     await box.waitFor();
     if (await dialog.locator(ANY_ATTACHMENT).count()) {
@@ -650,7 +681,7 @@ async function createReply({ text, inReplyTo, dryRun }, signal) {
     await pause(500, 1500);
     await humanClick(page, box);
     await humanType(page, text);
-    await dialog.locator('[data-testid="tweetButton"]:not([aria-disabled="true"]):not([disabled])').waitFor({ timeout: 60_000 });
+    await postButton(dialog, ENABLED).waitFor({ timeout: 60_000 });
     await acknowledgeNotice(page);
     throwIfGone();
 
@@ -744,7 +775,7 @@ async function recentPosts(hours) {
   page.on('response', onResponse);
   try {
     await pause(1000, 2500);
-    await humanClick(page, page.locator('[data-testid="AppTabBar_Profile_Link"]'));
+    await humanClick(page, page.locator(`[data-testid="AppTabBar_Profile_Link"], nav a[href="/${USERNAME}" i]`).filter({ visible: true }).first());
     await page.waitForURL(new RegExp(`x\\.com/${USERNAME}$`, 'i'));
     await readTab(timelines.posts);
     if (timelines.posts.complete()) {

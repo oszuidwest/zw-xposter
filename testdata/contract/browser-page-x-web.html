@@ -1,0 +1,137 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Offline x-web fixture</title>
+<!-- X's new web client (x-web) as served to @zwupdate on 2026-11-29: almost no test IDs, labels and text instead. -->
+<script type="module" src="https://abs.twimg.com/x-web/x-web/entry-client.js"></script>
+<nav aria-label="Primair">
+  <a aria-label="Startpagina" href="/home">Startpagina</a>
+  <a aria-label="Profiel" href="/fixture_account">Profiel</a>
+</nav>
+<a id="sidebar-compose-post" aria-label="Posten" href="/compose/post">Posten</a>
+<button aria-label="Accountmenu" type="button"><img alt="@fixture_account" width="40" height="40"></button>
+<div role="tablist">
+  <button role="tab" type="button" aria-selected="true">Posts</button>
+  <a role="tab" aria-selected="false" href="/fixture_account/with_replies">Antwoorden</a>
+</div>
+<div id="composer" role="dialog" aria-labelledby="composer-title" hidden>
+  <h2 id="composer-title">Post maken</h2>
+  <textarea aria-label="Wat houdt je bezig?" placeholder="Wat houdt je bezig?" rows="4" style="width:400px"></textarea>
+  <ul></ul>
+  <button id="caption-open" type="button" aria-label="Ondertitelbestand (.srt) uploaden" hidden>Ondertitelbestand (.srt) uploaden</button>
+  <button type="button" aria-label="Media toevoegen">+</button>
+  <input accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.mov,image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime" aria-hidden="true" multiple tabindex="-1" type="file">
+  <button type="button" aria-label="Post plannen">⏱</button>
+  <button type="button" aria-label="Nog een post toevoegen">+</button>
+  <button id="post" type="button" disabled>Post</button>
+</div>
+<div id="captions" role="dialog" aria-labelledby="captions-title" hidden>
+  <h2 id="captions-title">Media bewerken</h2>
+  <p>Voeg ondertitels toe aan je video met een ondertitelbestand in SRT-formaat.</p>
+  <input type="file" accept=".srt">
+  <button id="caption-remove" type="button" hidden>Ondertitels verwijderen</button>
+  <button id="caption-save" type="button">Opslaan</button>
+</div>
+<article>
+  <a href="/fixture_account/status/900000000000000601">9:55 · 29 nov 2026</a>
+  <div role="group">
+    <div data-engagement-action="reply"><a aria-label="0 Antwoorden. Antwoord" href="/compose/post?in_reply_to=900000000000000601">💬</a></div>
+  </div>
+</article>
+<script>
+  const composer = document.querySelector('#composer');
+  const textarea = composer.querySelector('textarea');
+  const postButton = document.querySelector('#post');
+  const captions = document.querySelector('#captions');
+  const captionOpen = document.querySelector('#caption-open');
+  const captionRemove = document.querySelector('#caption-remove');
+  let replyTo;
+  let captionFile;
+  // Like x-web, the compose and reply links open the composer in place.
+  const open = (event, parent) => {
+    event.preventDefault();
+    replyTo = parent;
+    postButton.textContent = parent ? 'Beantwoorden' : 'Post';
+    textarea.setAttribute('aria-label', parent ? 'Je antwoord posten' : 'Wat houdt je bezig?');
+    composer.hidden = false;
+  };
+  document.querySelector('#sidebar-compose-post').onclick = (event) => open(event);
+  document.querySelector('[data-engagement-action=reply] a').onclick = (event) => open(event, '900000000000000601');
+  textarea.oninput = () => { postButton.disabled = !textarea.value.trim(); };
+  // Cross-origin calls without custom headers, so no preflight is needed.
+  const upload = (query, init) => fetch(`https://upload.x.com/i/media/upload.json?${query}`, { method: 'POST', ...init });
+  composer.querySelector('input[type=file]').onchange = async (event) => {
+    const file = event.target.files[0];
+    const video = file.type === 'video/mp4';
+    const tile = document.createElement('li');
+    tile.dataset.mediaTile = 'offline-tile';
+    const preview = document.createElement(video ? 'video' : 'img');
+    preview.style.cssText = 'width:320px;height:180px';
+    if (!video) preview.alt = `Voorbeeld van ${file.name}`;
+    tile.append(preview);
+    composer.querySelector('ul').replaceChildren(tile);
+    const init = await upload(`command=INIT&media_type=${encodeURIComponent(file.type)}&media_category=${video ? 'amplify_video' : 'tweet_image'}`);
+    const { media_id_string: id } = await init.json();
+    await upload(`command=APPEND&media_id=${id}&segment_index=0`, { body: await file.arrayBuffer() });
+    await upload(`command=FINALIZE&media_id=${id}`);
+    if (!video) return;
+    await fetch(`https://upload.x.com/i/media/upload.json?command=STATUS&media_id=${id}`);
+    captionOpen.hidden = false;
+  };
+  // Captions open in a second dialog beside the composer.
+  captionOpen.onclick = () => { captions.hidden = false; };
+  captions.querySelector('input').onchange = (event) => {
+    captionFile = event.target.files[0];
+    captionRemove.hidden = false;
+  };
+  document.querySelector('#caption-save').onclick = () => {
+    captions.hidden = true;
+    if (!captionFile) return;
+    // Like x-web, the attached file shows by its name.
+    captionOpen.textContent = captionFile.name;
+    captionOpen.setAttribute('aria-label', `Ondertitelbestand: ${captionFile.name}`);
+  };
+  postButton.onclick = async () => {
+    if (captionFile) {
+      const init = await upload(`command=INIT&media_type=${encodeURIComponent(captionFile.type)}&media_category=subtitles`);
+      const { media_id_string: id } = await init.json();
+      await upload(`command=APPEND&media_id=${id}&segment_index=0`, { body: await captionFile.text() });
+      await upload(`command=FINALIZE&media_id=${id}`);
+      await fetch('https://api.x.com/1.1/media/subtitles/create.json', { method: 'POST', body: JSON.stringify({ media_id: 'video-123', subtitle_id: id }) });
+    }
+    await fetch('https://api.x.com/graphql/offline/CreateTweet', {
+      method: 'POST',
+      body: JSON.stringify({ variables: {
+        tweet_text: textarea.value,
+        ...(replyTo && { reply: { exclude_reply_user_ids: [], in_reply_to_tweet_id: replyTo } }),
+      } }),
+    });
+    composer.remove();
+  };
+  // Closing a composer with text asks whether to keep it as a draft.
+  addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || composer.hidden || !composer.isConnected) return;
+    if (!textarea.value) return composer.remove();
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.innerHTML = '<h2>Post opslaan?</h2><button type="button">Verwijderen</button><button type="button">Opslaan</button>';
+    const [discard, save] = sheet.querySelectorAll('button');
+    discard.onclick = () => { sheet.remove(); composer.remove(); };
+    save.onclick = () => { void fetch('/offline/draft-saved'); sheet.remove(); composer.remove(); };
+    document.body.append(sheet);
+  });
+  // Like X, the Posts tab lists headline posts and the Replies tab only replies; posts appear with the first page.
+  const profileTimeline = {
+    '/fixture_account': 'UserOriginalsTimeline',
+    '/fixture_account/with_replies': 'UserRepliesTimeline',
+  }[location.pathname];
+  if (profileTimeline) {
+    const articles = document.querySelectorAll('article');
+    for (const article of articles) article.hidden = true;
+    const page = (cursor) => fetch(`https://api.x.com/graphql/offline/${profileTimeline}?variables=${encodeURIComponent(JSON.stringify({ screenName: 'fixture_account', count: 40, cursor }))}`);
+    (async () => {
+      const response = await page(null);
+      for (const article of articles) article.hidden = false;
+      if (response.headers.get('x-offline-next')) addEventListener('wheel', () => { void page('next'); }, { once: true });
+    })();
+  }
+</script>
