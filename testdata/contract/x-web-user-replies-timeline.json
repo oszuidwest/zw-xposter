@@ -1,0 +1,314 @@
+{
+ "data": {
+  "user_result_by_screen_name": {
+   "id": "synthetic",
+   "result": {
+    "__typename": "User",
+    "id": "synthetic",
+    "profile_user_replies_timeline": {
+     "id": "synthetic",
+     "timeline": {
+      "id": "synthetic",
+      "instructions": [
+       {
+        "__typename": "TimelineClearCache"
+       },
+       {
+        "__typename": "TimelineAddEntries",
+        "entries": [
+         {
+          "entry_id": "profile-conversation-900000000000002102",
+          "sort_index": "2",
+          "content": {
+           "__typename": "TimelineTimelineModule",
+           "display_type": "VerticalConversation",
+           "metadata": {
+            "conversation_metadata": {
+             "all_tweet_ids": [
+              "900000000000002101",
+              "900000000000002102"
+             ]
+            }
+           },
+           "items": [
+            {
+             "entry_id": "profile-conversation-900000000000002102-tweet-900000000000002101",
+             "item": {
+              "__typename": "TimelineTimelineItem",
+              "content": {
+               "__isTimelineTimelineItemContent": "TimelineTweet",
+               "__typename": "TimelineTweet",
+               "display_type": "Tweet",
+               "tweet_results": {
+                "rest_id": "900000000000002101",
+                "result": {
+                 "__isTweetResult": "Tweet",
+                 "__typename": "Tweet",
+                 "rest_id": "900000000000002101",
+                 "core": {
+                  "user_results": {
+                   "result": {
+                    "__typename": "User",
+                    "rest_id": "100000000000000001",
+                    "core": {
+                     "name": "Fixture",
+                     "screen_name": "fixture_account"
+                    }
+                   }
+                  }
+                 },
+                 "details": {
+                  "created_at_ms": 1790946000000,
+                  "display_text_range": [
+                   0,
+                   19
+                  ],
+                  "full_text": "Headline with video https://t.co/video"
+                 },
+                 "legacy": {
+                  "conversation_id_str": "900000000000002101",
+                  "lang": "nl",
+                  "entities": {
+                   "media": [
+                    {
+                     "expanded_url": "https://x.com/fixture_account/status/900000000000002101/video/1"
+                    }
+                   ]
+                  }
+                 },
+                 "mention_entities": [],
+                 "url_entities": [],
+                 "media_entities2": [
+                  {
+                   "__typename": "ApiMediaEntity",
+                   "type": "video",
+                   "expanded_url": "https://x.com/fixture_account/status/900000000000002101/video/1",
+                   "indices": [
+                    19,
+                    38
+                   ]
+                  }
+                 ]
+                }
+               }
+              }
+             }
+            },
+            {
+             "entry_id": "profile-conversation-900000000000002102-tweet-900000000000002102",
+             "item": {
+              "__typename": "TimelineTimelineItem",
+              "content": {
+               "__isTimelineTimelineItemContent": "TimelineTweet",
+               "__typename": "TimelineTweet",
+               "display_type": "Tweet",
+               "tweet_results": {
+                "rest_id": "900000000000002102",
+                "result": {
+                 "__isTweetResult": "Tweet",
+                 "__typename": "Tweet",
+                 "rest_id": "900000000000002102",
+                 "core": {
+                  "user_results": {
+                   "result": {
+                    "__typename": "User",
+                    "rest_id": "100000000000000001",
+                    "core": {
+                     "name": "Fixture",
+                     "screen_name": "fixture_account"
+                    }
+                   }
+                  }
+                 },
+                 "details": {
+                  "created_at_ms": 1790946060000,
+                  "display_text_range": [
+                   0,
+                   42
+                  ],
+                  "full_text": "👉 Lees het hele verhaal: https://t.co/link"
+                 },
+                 "legacy": {
+                  "conversation_id_str": "900000000000002102",
+                  "lang": "nl"
+                 },
+                 "mention_entities": [],
+                 "url_entities": [
+                  {
+                   "__typename": "UrlsEntity",
+                   "url": "https://t.co/link",
+                   "expanded_url": "https://example.invalid/articles/replied"
+                  }
+                 ],
+                 "reply_to_results": {
+                  "__typename": "TweetResults",
+                  "rest_id": "900000000000002101"
+                 },
+                 "reply_to_user_results": {
+                  "rest_id": "100000000000000001",
+                  "result": {
+                   "__typename": "User",
+                   "rest_id": "100000000000000001",
+                   "core": {
+                    "name": "Fixture",
+                    "screen_name": "fixture_account"
+                   }
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           ]
+          }
+         },
+         {
+          "entry_id": "tweet-900000000000002103",
+          "sort_index": "002103",
+          "content": {
+           "__typename": "TimelineTimelineItem",
+           "content": {
+            "__isTimelineTimelineItemContent": "TimelineTweet",
+            "__typename": "TimelineTweet",
+            "display_type": "Tweet",
+            "tweet_results": {
+             "rest_id": "900000000000002103",
+             "result": {
+              "__isTweetResult": "Tweet",
+              "__typename": "Tweet",
+              "rest_id": "900000000000002103",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "rest_id": "100000000000000001",
+                 "core": {
+                  "name": "Fixture",
+                  "screen_name": "fixture_account"
+                 }
+                }
+               }
+              },
+              "details": {
+               "created_at_ms": 1790944200000,
+               "display_text_range": [
+                0,
+                23
+               ],
+               "full_text": "@other_account Bedankt!"
+              },
+              "legacy": {
+               "conversation_id_str": "900000000000002103",
+               "lang": "nl"
+              },
+              "mention_entities": [],
+              "url_entities": [],
+              "reply_to_results": {
+               "__typename": "TweetResults",
+               "rest_id": "900000000000000009"
+              },
+              "reply_to_user_results": {
+               "rest_id": "100000000000000009",
+               "result": {
+                "__typename": "User",
+                "rest_id": "100000000000000009",
+                "core": {
+                 "name": "Fixture",
+                 "screen_name": "other_account"
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         {
+          "entry_id": "tweet-900000000000002104",
+          "sort_index": "002104",
+          "content": {
+           "__typename": "TimelineTimelineItem",
+           "content": {
+            "__isTimelineTimelineItemContent": "TimelineTweet",
+            "__typename": "TimelineTweet",
+            "display_type": "Tweet",
+            "tweet_results": {
+             "rest_id": "900000000000002104",
+             "result": {
+              "__isTweetResult": "Tweet",
+              "__typename": "Tweet",
+              "rest_id": "900000000000002104",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "rest_id": "100000000000000001",
+                 "core": {
+                  "name": "Fixture",
+                  "screen_name": "fixture_account"
+                 }
+                }
+               }
+              },
+              "details": {
+               "created_at_ms": 1790938800000,
+               "display_text_range": [
+                0,
+                11
+               ],
+               "full_text": "Older reply"
+              },
+              "legacy": {
+               "conversation_id_str": "900000000000002104",
+               "lang": "nl"
+              },
+              "mention_entities": [],
+              "url_entities": [],
+              "reply_to_results": {
+               "__typename": "TweetResults",
+               "rest_id": "900000000000002003"
+              },
+              "reply_to_user_results": {
+               "rest_id": "100000000000000001",
+               "result": {
+                "__typename": "User",
+                "rest_id": "100000000000000001",
+                "core": {
+                 "name": "Fixture",
+                 "screen_name": "fixture_account"
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         {
+          "entry_id": "cursor-top-1",
+          "sort_index": "9",
+          "content": {
+           "__typename": "TimelineTimelineCursor",
+           "cursor_type": "Top",
+           "value": "synthetic-top"
+          }
+         },
+         {
+          "entry_id": "cursor-bottom-1",
+          "sort_index": "0",
+          "content": {
+           "__typename": "TimelineTimelineCursor",
+           "cursor_type": "Bottom",
+           "value": "synthetic-next"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

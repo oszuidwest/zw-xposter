@@ -712,3 +712,137 @@ test('a reply must be published under the requested post', () => {
     /under no post instead/,
   );
 });
+
+// X's new web client (x-web) returns these shapes; the fixtures follow responses captured from it.
+function xWebPosts(body) {
+  const timeline = body.data.user_result_by_screen_name.result;
+  const tab = timeline.profile_user_originals_timeline || timeline.profile_user_replies_timeline;
+  const results = [];
+  for (const entry of tab.timeline.instructions.flatMap((instruction) => instruction.entries || [])) {
+    const items = entry.content.items?.map((moduleItem) => moduleItem.item.content) || [entry.content.content];
+    for (const content of items) if (content?.tweet_results) results.push(content.tweet_results.result);
+  }
+  return results;
+}
+
+async function xWebWith(name, id, change) {
+  const body = await fixture(name);
+  change(xWebPosts(body).find((post) => post.rest_id === id));
+  return body;
+}
+
+test('reads x-web Posts tab pages, including media and text links', async () => {
+  const timeline = await collectFirstPage(fixture('x-web-user-originals-timeline.json'));
+
+  assert.deepEqual(timeline.result().posts.map((post) => [post.id, post.text, post.urls, post.createdAt]), [
+    ['900000000000002001', 'Headline with photo https://t.co/photo', [], '2026-10-02T13:30:00.000Z'],
+    ['900000000000002002', 'Text headline https://t.co/article', ['https://example.invalid/articles/text'], '2026-10-02T13:00:00.000Z'],
+  ]);
+  assert.equal(timeline.complete(), true);
+});
+
+test('reads x-web Replies tab conversations and skips replies to others', async () => {
+  const timeline = await collectFirstPage(fixture('x-web-user-replies-timeline.json'));
+
+  assert.deepEqual(timeline.result().posts.map((post) => [post.id, post.urls, post.replyTo]), [
+    ['900000000000002102', ['https://example.invalid/articles/replied'], 'https://x.com/fixture_account/status/900000000000002101'],
+    ['900000000000002101', [], undefined],
+  ]);
+  assert.equal(timeline.complete(), true);
+});
+
+for (const [name, id, change] of [
+  ['an unlisted t.co link in its displayed text', '900000000000002002', (post) => { post.url_entities = []; }],
+  ['a t.co link past its displayed text and no media', '900000000000002002', (post) => { post.details.display_text_range = [0, 13]; post.url_entities = []; }],
+  ['a t.co link past its displayed text and malformed media', '900000000000002001', (post) => { post.media_entities2 = {}; }],
+  ['no displayed text range', '900000000000002001', (post) => { delete post.details.display_text_range; }],
+  ['a malformed displayed text range', '900000000000002001', (post) => { post.details.display_text_range = [0, '19']; }],
+  ['malformed url entities', '900000000000002002', (post) => { post.url_entities = {}; }],
+  ['no text', '900000000000002002', (post) => { delete post.details.full_text; }],
+  ['no creation time', '900000000000002002', (post) => { delete post.details.created_at_ms; }],
+  ['a creation time string', '900000000000002002', (post) => { post.details.created_at_ms = '1790946000000'; }],
+  ['no details', '900000000000002002', (post) => { post.details = null; }],
+  ['a displayed text range past its text', '900000000000002002', (post) => { post.details.display_text_range = [0, 99]; }],
+  ['a displayed text range that starts after it ends', '900000000000002001', (post) => { post.details.display_text_range = [20, 19]; }],
+  ['a trailing link beside a media item without a link', '900000000000002001', (post) => { post.media_entities2 = [{}]; }],
+  ['a trailing link beside another post\'s media', '900000000000002001', (post) => {
+    post.media_entities2[0].expanded_url = 'https://x.com/fixture_account/status/900000000000000009/photo/1';
+  }],
+  ['a second trailing link beside its media', '900000000000002001', (post) => { post.details.full_text += ' https://t.co/article'; }],
+]) {
+  test(`an own x-web post with ${name} makes the result incomplete`, async () => {
+    assertUnreadable(await xWebWith('x-web-user-originals-timeline.json', id, change));
+  });
+}
+
+for (const [name, change] of [
+  ['no parent ID', (post) => { delete post.reply_to_results.rest_id; }],
+  ['a malformed parent ID', (post) => { post.reply_to_results.rest_id = 'abc'; }],
+  ['no parent author', (post) => { delete post.reply_to_user_results; }],
+  ['only a parent author', (post) => { delete post.reply_to_results; }],
+]) {
+  test(`an x-web reply with ${name} makes the result incomplete`, async () => {
+    assertUnreadable(await xWebWith('x-web-user-replies-timeline.json', '900000000000002102', change));
+  });
+}
+
+test('an x-web post is attributed by its author user ID alone', async () => {
+  const body = await xWebWith('x-web-user-originals-timeline.json', '900000000000002002', (post) => {
+    delete post.core.user_results.result.core;
+  });
+  const timeline = await collectFirstPage(body);
+  assert.deepEqual(timeline.result().posts.map((post) => [post.id, post.url]), [
+    ['900000000000002001', 'https://x.com/fixture_account/status/900000000000002001'],
+    ['900000000000002002', 'https://x.com/fixture_account/status/900000000000002002'],
+  ]);
+});
+
+test('an x-web post with a malformed author user ID makes the result incomplete', async () => {
+  const body = await xWebWith('x-web-user-originals-timeline.json', '900000000000002002', (post) => {
+    post.core.user_results.result.rest_id = 1;
+  });
+  assertUnreadable(body, /without a readable author/);
+});
+
+test('an x-web repost is not an own post', async () => {
+  const body = await xWebWith('x-web-user-originals-timeline.json', '900000000000002002', (post) => {
+    post.retweeted_status_results = { result: { rest_id: '900000000000000009' } };
+  });
+  const timeline = await collectFirstPage(body);
+  assert.deepEqual(timeline.result().posts.map((post) => post.id), ['900000000000002001']);
+});
+
+test('an unknown x-web entry type makes the result incomplete', async () => {
+  const body = await fixture('x-web-user-originals-timeline.json');
+  body.data.user_result_by_screen_name.result.profile_user_originals_timeline.timeline.instructions[1].entries[0].content.__typename = 'TimelineTimelineCarousel';
+  assertUnreadable(body, /unknown entry type: TimelineTimelineCarousel/);
+});
+
+test('an x-web page with only cursors reaches the end of the timeline', async () => {
+  const body = await fixture('x-web-user-originals-timeline.json');
+  const add = body.data.user_result_by_screen_name.result.profile_user_originals_timeline.timeline.instructions[1];
+  add.entries = add.entries.filter((entry) => entry.content.__typename === 'TimelineTimelineCursor');
+  const timeline = await collectFirstPage(body);
+  assert.deepEqual(timeline.result(), { posts: [], complete: true });
+});
+
+test('an x-web first page sends a null cursor', () => {
+  const page = (variables) => `https://api.x.invalid/graphql/abc/UserOriginalsTimeline?variables=${encodeURIComponent(JSON.stringify(variables))}`;
+  assert.equal(isFirstUserTweetsPage(page({ screenName: 'fixture_account', count: 40, cursor: null })), true);
+  assert.equal(isFirstUserTweetsPage(page({ screenName: 'fixture_account', count: 40, cursor: 'next' })), false);
+  assert.equal(isFirstUserTweetsPage(page({ screenName: 'fixture_account', count: 40, cursor: '' })), false);
+  assert.equal(profileTab(page({})), 'posts');
+});
+
+test('an x-web reply must be published under the requested post', () => {
+  const body = (parent) => ({ data: { create_tweet: { tweet_results: { result: {
+    rest_id: '900000000000000602',
+    core: { user_results: { result: { core: { screen_name: 'fixture_account' } } } },
+    details: { full_text: 'Link' },
+    ...(parent !== undefined && { reply_to_results: { rest_id: parent } }),
+  } } } } });
+
+  assert.equal(parseCreateTweetResponse(body('900000000000000601'), 'fixture_account', { inReplyTo: '900000000000000601' }).id, '900000000000000602');
+  assert.throws(() => parseCreateTweetResponse(body('1'), 'fixture_account', { inReplyTo: '900000000000000601' }), /under post 1 instead/);
+  assert.throws(() => parseCreateTweetResponse(body(), 'fixture_account', { inReplyTo: '900000000000000601' }), /under no post instead/);
+});

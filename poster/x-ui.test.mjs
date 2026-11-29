@@ -22,3 +22,19 @@ test('the login code pattern matches only the code screen heading', () => {
   assert.equal(pattern.test('We sent you a code'), true);
   assert.equal(pattern.test('De code is naar d***k@z***.nl gestuurd'), false);
 });
+
+test('composer and caption buttons match both web clients exactly', () => {
+  const cases = {
+    postButtonPattern: [['Post', 'Posten', 'Beantwoorden', 'Reply'], ['Post plannen', 'Nog een post toevoegen', 'Posts', '']],
+    discardDraftPattern: [['Verwijderen', 'Discard'], ['test.png verwijderen', 'Opslaan', '']],
+    captionDonePattern: [['Gereed', 'Opslaan', 'Done', 'Save'], ['Post opslaan?', '']],
+    captionRemovePattern: [['Bijschriften verwijderen', 'Ondertitels verwijderen', 'Remove captions'], ['test.mp4 verwijderen']],
+    captionAttachedPattern: [['Transcripties', 'Nederlands', 'video.nl.srt'], ['Ondertitelbestand (.srt) uploaden', 'videoxnlxsrt', 'other.srt']],
+    captionUploadPattern: [['Ondertitelbestand (.srt) uploaden', 'Ondertitelbestand: video.nl.srt'], ['Media toevoegen']],
+  };
+  for (const [name, [matches, others]] of Object.entries(cases)) {
+    const pattern = new RegExp(xUI[name], 'i');
+    for (const text of matches) assert.equal(pattern.test(text), true, `${name}: ${text}`);
+    for (const text of others) assert.equal(pattern.test(text), false, `${name}: ${text}`);
+  }
+});

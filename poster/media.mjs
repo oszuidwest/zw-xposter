@@ -16,7 +16,11 @@ const CAPTION_UPLOAD = new RegExp(xUI.captionUploadPattern, 'i');
 const CAPTION_DONE = new RegExp(xUI.captionDonePattern, 'i');
 const CAPTION_REMOVE = new RegExp(xUI.captionRemovePattern, 'i');
 export const CAPTION_ATTACHED = new RegExp(xUI.captionAttachedPattern, 'i');
-export const ATTACHMENT = { video: '[data-testid="attachments"] video', image: '[data-testid="attachments"] img' };
+// x-web shows each attachment in a media tile.
+export const ATTACHMENT = {
+  video: '[data-testid="attachments"] video, [data-media-tile] video',
+  image: '[data-testid="attachments"] img, [data-media-tile] img',
+};
 export const ANY_ATTACHMENT = `${ATTACHMENT.image}, ${ATTACHMENT.video}`;
 
 export function videoPostText(encoded) {
@@ -114,7 +118,8 @@ async function uploadMedia(page, dialog, file, {
   try {
     // An upload can fail while setInputFiles is still pending.
     await Promise.all([
-      dialog.locator('input[data-testid="fileInput"]').first().setInputFiles(file, { timeout: timeoutMs }),
+      // x-web's media input has no test ID; its caption input lives in a separate dialog.
+      dialog.locator('input[data-testid="fileInput"], input[type="file"]:not([accept*=".srt"])').first().setInputFiles(file, { timeout: timeoutMs }),
       ready,
     ]);
     throwIfCancelled();
@@ -128,11 +133,13 @@ export async function uploadSubtitles(page, dialog, srt, { throwIfCancelled = ()
   if (!srt) throw new Error('video subtitles are required');
   throwIfCancelled();
   await dialog.getByRole('button', { name: CAPTION_UPLOAD }).click();
-  const captions = page.locator('[role="dialog"][aria-modal="true"]').filter({
+  // x-web's caption dialog has no aria-modal.
+  const captions = page.locator('[role="dialog"]').filter({
     has: page.getByRole('button', { name: CAPTION_DONE }),
   });
   await captions.locator('input[type="file"][accept*=".srt"]').setInputFiles({
     // X's web client categorizes application/x-subrip as tweet_image and rejects it.
+    // x-ui.json's captionAttachedPattern matches this name, as x-web shows it once attached.
     name: 'video.nl.srt', mimeType: 'text/plain', buffer: Buffer.from(srt),
   });
   await captions.getByRole('button', { name: CAPTION_REMOVE }).waitFor({ timeout: timeoutMs });

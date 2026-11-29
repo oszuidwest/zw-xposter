@@ -16,19 +16,72 @@ function timelineInstructions(body) {
     throw new Error(`UserTweets returned errors: ${errorMessages(body) || 'unknown error'}`);
   }
 
+  // X's new web client (x-web) reads both tabs by screen name.
+  const xWeb = body?.data?.user_result_by_screen_name?.result;
   const instructions = body?.data?.user?.result?.timeline_v2?.timeline?.instructions
-    || body?.data?.user?.result?.timeline?.timeline?.instructions;
+    || body?.data?.user?.result?.timeline?.timeline?.instructions
+    || xWeb?.profile_user_originals_timeline?.timeline?.instructions
+    || xWeb?.profile_user_replies_timeline?.timeline?.instructions;
   if (!Array.isArray(instructions)) {
     throw new Error('UserTweets response has no timeline instructions');
   }
   return instructions;
 }
 
+// x-web names types in __typename, keys in snake_case and item content `content`.
+const typeOf = (node) => node?.type ?? node?.__typename;
+const entryTypeOf = (content) => content?.entryType ?? content?.__typename;
+const itemContentOf = (node) => node?.itemContent ?? node?.content;
+
 // X's created_at format, e.g. "Fri Oct 02 13:30:00 +0000 2026".
 const CREATED_AT = /^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{2} \d{2}:\d{2}:\d{2} [+-]\d{4} \d{4}$/;
+const TCO = /https:\/\/t\.co\/\w+/g;
+
+// x-web moves text, time, author ID and reply target out of legacy, and its media entities lack
+// the t.co link. This rebuilds the legacy fields the checks below read, so both clients share them;
+// anything missing or malformed stays unreadable.
+function legacyView(result) {
+  if (!result || typeof result !== 'object' || !Object.hasOwn(result, 'details')) return result;
+  const { details } = result;
+  const text = details?.full_text;
+  const range = details?.display_text_range;
+  const legacy = { ...result.legacy, full_text: text, user_id_str: result.core?.user_results?.result?.rest_id };
+  delete legacy.entities;
+  const media = [result.media_entities2, result.legacy?.entities?.media].find((list) => list !== undefined) ?? [];
+  // The one link past the displayed text is the media's own, and only when every media item belongs
+  // to this post; any other link there could hide an article link.
+  const chars = typeof text === 'string' ? [...text] : [];
+  const ownMedia = new RegExp(`^https://x\\.com/\\w{1,15}/status/${result.rest_id}/(photo|video)/\\d+$`);
+  if (typeof text === 'string' && Array.isArray(range) && range.length === 2 && range.every(Number.isSafeInteger)
+    && range[0] >= 0 && range[0] <= range[1] && range[1] <= chars.length && Array.isArray(media)) {
+    const trailing = chars.slice(range[1]).join('').match(TCO) || [];
+    const mediaLink = trailing.length === 1 && isDecimalID(result.rest_id) && media.length > 0
+      && media.every((item) => ownMedia.test(item?.expanded_url));
+    if (!trailing.length || mediaLink) {
+      legacy.entities = { urls: result.url_entities, media: trailing.map((url) => ({ url })) };
+    }
+  }
+  // Either reply field makes it a reply; a reply without a readable parent ID must not pass as a post.
+  if (Object.hasOwn(result, 'reply_to_results') || Object.hasOwn(result, 'reply_to_user_results')) {
+    legacy.in_reply_to_status_id_str = result.reply_to_results?.rest_id ?? '';
+    legacy.in_reply_to_user_id_str = result.reply_to_user_results?.rest_id ?? result.reply_to_user_results?.result?.rest_id;
+    legacy.in_reply_to_screen_name = result.reply_to_user_results?.result?.core?.screen_name;
+  }
+  // x-web's originals and replies tabs list no reposts; any repost field still skips the post.
+  const repost = Object.keys(result).find((key) => /^(retweeted|repost)/i.test(key));
+  if (repost) legacy.retweeted_status_result = result[repost];
+  const ms = details?.created_at_ms;
+  return { ...result, legacy, createdAtMs: Number.isSafeInteger(ms) && ms > 0 ? ms : NaN };
+}
+
+function postTime(result) {
+  if (Object.hasOwn(result, 'createdAtMs')) return new Date(result.createdAtMs);
+  const createdAt = result.legacy?.created_at;
+  return CREATED_AT.test(createdAt) ? new Date(createdAt) : new Date(NaN);
+}
 
 function tweetResult(itemContent) {
-  if (itemContent?.itemType === 'TimelineTweet' && !Object.hasOwn(itemContent, 'tweet_results')) {
+  if ((itemContent?.itemType ?? itemContent?.__typename) === 'TimelineTweet' && !Object.hasOwn(itemContent, 'tweet_results')) {
     throw new Error('UserTweets has a tweet item without tweet_results');
   }
   let result = itemContent?.tweet_results?.result;
@@ -102,7 +155,8 @@ function replyParent(legacy, ownId, username, handle) {
 
 // Returns null for others' posts, retweets and tombstones. Otherwise time is the post's timeline
 // position, and post is unset for own replies to others.
-function parseTweet(result, ownId, username) {
+function parseTweet(post, ownId, username) {
+  const result = legacyView(post);
   const legacy = result?.legacy;
   const handle = screenName(result);
   const by = author(legacy?.user_id_str, handle, ownId, username);
@@ -115,7 +169,7 @@ function parseTweet(result, ownId, username) {
   if (retweet && typeof retweet === 'object' && !Array.isArray(retweet)) return null;
 
   // Unreadable own posts could hide duplicates, even beyond the cutoff.
-  const createdAt = CREATED_AT.test(legacy?.created_at) ? new Date(legacy.created_at) : new Date(NaN);
+  const createdAt = postTime(result);
   const note = result.note_tweet?.note_tweet_results?.result;
   const urls = expandedUrls(legacy, note);
   const parent = legacy ? replyParent(legacy, ownId, username, handle) : {};
@@ -153,15 +207,16 @@ export function parseUserTweetsPayload(body, { ownId = '', username }) {
   let hasTweetOrModuleEntry = false;
 
   for (const instruction of timelineInstructions(body)) {
-    if (!INSTRUCTION_TYPES.has(instruction.type)) {
-      throw new Error(`UserTweets has an unknown instruction type: ${instruction.type}`);
+    const type = typeOf(instruction);
+    if (!INSTRUCTION_TYPES.has(type)) {
+      throw new Error(`UserTweets has an unknown instruction type: ${type}`);
     }
-    if (instruction.type === 'TimelineTerminateTimeline' && instruction.direction === 'Bottom') {
+    if (type === 'TimelineTerminateTimeline' && instruction.direction === 'Bottom') {
       reachedEnd = true;
       continue;
     }
-    if (instruction.type === 'TimelinePinEntry') {
-      const itemContent = instruction.entry?.content?.itemContent;
+    if (type === 'TimelinePinEntry') {
+      const itemContent = itemContentOf(instruction.entry?.content);
       if (!itemContent || typeof itemContent !== 'object' || Array.isArray(itemContent)) {
         throw new Error('UserTweets has a pinned post without item content');
       }
@@ -171,36 +226,37 @@ export function parseUserTweetsPayload(body, { ownId = '', username }) {
     }
 
     let entries = [];
-    if (instruction.type === 'TimelineAddEntries') {
+    if (type === 'TimelineAddEntries') {
       if (!Array.isArray(instruction.entries)) throw new Error('UserTweets has malformed entries');
       entries = instruction.entries;
-    } else if (instruction.type === 'TimelineReplaceEntry') {
+    } else if (type === 'TimelineReplaceEntry') {
       entries = instruction.entry ? [instruction.entry] : [];
     }
 
     for (const entry of entries) {
       const content = entry?.content;
-      if (content && !ENTRY_TYPES.has(content.entryType)) {
-        throw new Error(`UserTweets has an unknown entry type: ${content.entryType}`);
+      const entryType = entryTypeOf(content);
+      if (content && !ENTRY_TYPES.has(entryType)) {
+        throw new Error(`UserTweets has an unknown entry type: ${entryType}`);
       }
-      if (content?.entryType === 'TimelineTimelineCursor' && content.cursorType === 'Bottom') {
+      if (entryType === 'TimelineTimelineCursor' && (content.cursorType ?? content.cursor_type) === 'Bottom') {
         hasBottomCursor = true;
         continue;
       }
 
-      if (content?.entryType === 'TimelineTimelineItem') {
+      if (entryType === 'TimelineTimelineItem') {
         hasTweetOrModuleEntry = true;
-        const parsed = parseTweet(tweetResult(content.itemContent), ownId, username);
+        const parsed = parseTweet(tweetResult(itemContentOf(content)), ownId, username);
         if (parsed?.post) posts.push(parsed.post);
         if (parsed) oldestEntry = Math.min(oldestEntry, parsed.time);
         continue;
       }
 
-      if (content?.entryType === 'TimelineTimelineModule') {
+      if (entryType === 'TimelineTimelineModule') {
         hasTweetOrModuleEntry = true;
         let newest = -Infinity;
         for (const moduleItem of content.items || []) {
-          const parsed = parseTweet(tweetResult(moduleItem?.item?.itemContent), ownId, username);
+          const parsed = parseTweet(tweetResult(itemContentOf(moduleItem?.item)), ownId, username);
           if (parsed?.post) posts.push(parsed.post);
           if (parsed) newest = Math.max(newest, parsed.time);
         }
@@ -239,7 +295,8 @@ export function isFirstUserTweetsPage(responseURL) {
     return variables !== null
       && typeof variables === 'object'
       && !Array.isArray(variables)
-      && !Object.hasOwn(variables, 'cursor');
+      // x-web sends a null cursor on the first page.
+      && (!Object.hasOwn(variables, 'cursor') || variables.cursor === null);
   } catch {
     return false;
   }
@@ -302,7 +359,8 @@ export function parseCreateTweetResponse(body, username, { inReplyTo } = {}) {
     throw new Error(`X rejected the post: ${reason}`);
   }
   if (!isDecimalID(id)) throw new Error('X returned a malformed post id');
-  const parent = result.legacy?.in_reply_to_status_id_str;
+  // x-web reports the parent in reply_to_results.
+  const parent = result.legacy?.in_reply_to_status_id_str ?? result.reply_to_results?.rest_id;
   if (inReplyTo && parent !== inReplyTo) {
     throw new Error(`X published the reply under ${parent ? `post ${parent}` : 'no post'} instead of ${inReplyTo}`);
   }
