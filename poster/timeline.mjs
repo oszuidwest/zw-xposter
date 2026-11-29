@@ -48,15 +48,21 @@ function legacyView(result) {
   const legacy = { ...result.legacy, full_text: text, user_id_str: result.core?.user_results?.result?.rest_id };
   delete legacy.entities;
   const media = [result.media_entities2, result.legacy?.entities?.media].find((list) => list !== undefined) ?? [];
-  // Links past the displayed text are the media's own; without media they could hide an article link.
-  if (typeof text === 'string' && Array.isArray(range) && Number.isSafeInteger(range[1]) && range[1] >= 0 && Array.isArray(media)) {
-    const trailing = [...text].slice(range[1]).join('').match(TCO) || [];
-    if (!trailing.length || media.length) {
+  // The one link past the displayed text is the media's own, and only when every media item belongs
+  // to this post; any other link there could hide an article link.
+  const chars = typeof text === 'string' ? [...text] : [];
+  const ownMedia = new RegExp(`^https://x\\.com/\\w{1,15}/status/${result.rest_id}/(photo|video)/\\d+$`);
+  if (typeof text === 'string' && Array.isArray(range) && range.length === 2 && range.every(Number.isSafeInteger)
+    && range[0] >= 0 && range[0] <= range[1] && range[1] <= chars.length && Array.isArray(media)) {
+    const trailing = chars.slice(range[1]).join('').match(TCO) || [];
+    const mediaLink = trailing.length === 1 && isDecimalID(result.rest_id) && media.length > 0
+      && media.every((item) => ownMedia.test(item?.expanded_url));
+    if (!trailing.length || mediaLink) {
       legacy.entities = { urls: result.url_entities, media: trailing.map((url) => ({ url })) };
     }
   }
-  if (Object.hasOwn(result, 'reply_to_results')) {
-    // A reply without a readable parent ID must not pass as a post.
+  // Either reply field makes it a reply; a reply without a readable parent ID must not pass as a post.
+  if (Object.hasOwn(result, 'reply_to_results') || Object.hasOwn(result, 'reply_to_user_results')) {
     legacy.in_reply_to_status_id_str = result.reply_to_results?.rest_id ?? '';
     legacy.in_reply_to_user_id_str = result.reply_to_user_results?.rest_id ?? result.reply_to_user_results?.result?.rest_id;
     legacy.in_reply_to_screen_name = result.reply_to_user_results?.result?.core?.screen_name;

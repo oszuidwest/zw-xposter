@@ -762,6 +762,13 @@ for (const [name, id, change] of [
   ['no creation time', '900000000000002002', (post) => { delete post.details.created_at_ms; }],
   ['a creation time string', '900000000000002002', (post) => { post.details.created_at_ms = '1790946000000'; }],
   ['no details', '900000000000002002', (post) => { post.details = null; }],
+  ['a displayed text range past its text', '900000000000002002', (post) => { post.details.display_text_range = [0, 99]; }],
+  ['a displayed text range that starts after it ends', '900000000000002001', (post) => { post.details.display_text_range = [20, 19]; }],
+  ['a trailing link beside a media item without a link', '900000000000002001', (post) => { post.media_entities2 = [{}]; }],
+  ['a trailing link beside another post\'s media', '900000000000002001', (post) => {
+    post.media_entities2[0].expanded_url = 'https://x.com/fixture_account/status/900000000000000009/photo/1';
+  }],
+  ['a second trailing link beside its media', '900000000000002001', (post) => { post.details.full_text += ' https://t.co/article'; }],
 ]) {
   test(`an own x-web post with ${name} makes the result incomplete`, async () => {
     assertUnreadable(await xWebWith('x-web-user-originals-timeline.json', id, change));
@@ -772,6 +779,7 @@ for (const [name, change] of [
   ['no parent ID', (post) => { delete post.reply_to_results.rest_id; }],
   ['a malformed parent ID', (post) => { post.reply_to_results.rest_id = 'abc'; }],
   ['no parent author', (post) => { delete post.reply_to_user_results; }],
+  ['only a parent author', (post) => { delete post.reply_to_results; }],
 ]) {
   test(`an x-web reply with ${name} makes the result incomplete`, async () => {
     assertUnreadable(await xWebWith('x-web-user-replies-timeline.json', '900000000000002102', change));
