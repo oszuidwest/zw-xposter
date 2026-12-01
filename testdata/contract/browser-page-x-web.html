@@ -52,11 +52,17 @@
     replyTo = parent;
     postButton.textContent = parent ? 'Beantwoorden' : 'Post';
     textarea.setAttribute('aria-label', parent ? 'Je antwoord posten' : 'Wat houdt je bezig?');
+    // Like x-web, the composer brings back text that was not published.
+    textarea.value = localStorage.getItem('offline-unsent') || '';
+    postButton.disabled = !textarea.value.trim();
     composer.hidden = false;
   };
   document.querySelector('#sidebar-compose-post').onclick = (event) => open(event);
   document.querySelector('[data-engagement-action=reply] a').onclick = (event) => open(event, '900000000000000601');
-  textarea.oninput = () => { postButton.disabled = !textarea.value.trim(); };
+  textarea.oninput = () => {
+    postButton.disabled = !textarea.value.trim();
+    localStorage.setItem('offline-unsent', textarea.value);
+  };
   // Cross-origin calls without custom headers, so no preflight is needed.
   const upload = (query, init) => fetch(`https://upload.x.com/i/media/upload.json?${query}`, { method: 'POST', ...init });
   composer.querySelector('input[type=file]').onchange = async (event) => {
@@ -98,13 +104,16 @@
       await upload(`command=FINALIZE&media_id=${id}`);
       await fetch('https://api.x.com/1.1/media/subtitles/create.json', { method: 'POST', body: JSON.stringify({ media_id: 'video-123', subtitle_id: id }) });
     }
-    await fetch('https://api.x.com/graphql/offline/CreateTweet', {
+    const response = await fetch('https://api.x.com/graphql/offline/CreateTweet', {
       method: 'POST',
       body: JSON.stringify({ variables: {
         tweet_text: textarea.value,
         ...(replyTo && { reply: { exclude_reply_user_ids: [], in_reply_to_tweet_id: replyTo } }),
       } }),
     });
+    // A failed publication keeps the text for the next composer.
+    if (!response.ok) return;
+    localStorage.removeItem('offline-unsent');
     composer.remove();
   };
   // Closing a composer with text asks whether to keep it as a draft.
@@ -115,7 +124,7 @@
     sheet.setAttribute('role', 'dialog');
     sheet.innerHTML = '<h2>Post opslaan?</h2><button type="button">Verwijderen</button><button type="button">Opslaan</button>';
     const [discard, save] = sheet.querySelectorAll('button');
-    discard.onclick = () => { sheet.remove(); composer.remove(); };
+    discard.onclick = () => { localStorage.removeItem('offline-unsent'); sheet.remove(); composer.remove(); };
     save.onclick = () => { void fetch('/offline/draft-saved'); sheet.remove(); composer.remove(); };
     document.body.append(sheet);
   });

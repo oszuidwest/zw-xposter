@@ -179,6 +179,25 @@ test('poster HTTP workflow against the x-web client', { timeout: 600_000 }, asyn
     assert.equal(published.at(-1), '👉 Lees het hele verhaal: https://example.invalid/a');
   });
 
+  await t.test('clears text that a failed post left in the composer', async () => {
+    const page = context.pages()[0];
+    await page.evaluate(() => globalThis.localStorage.setItem('offline-unsent', 'Kop van een post die niet geplaatst werd'));
+    const response = await post({ text: 'Nieuwe kop' });
+    const result = await response.json();
+    assert.equal(response.status, 200, result.error);
+    assert.equal(published.at(-1), 'Nieuwe kop');
+    assert.ok(logs.some((line) => line.endsWith('composer contains leftover text; clearing it')));
+
+    await page.evaluate(() => globalThis.localStorage.setItem('offline-unsent', 'Oud antwoord'));
+    const reply = await fetch(`${base}/reply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Nieuw antwoord', inReplyTo: 'https://x.com/fixture_account/status/900000000000000601' }),
+    });
+    assert.equal(reply.status, 200, (await reply.clone().json()).error);
+    assert.equal(published.at(-1), 'Nieuw antwoord');
+  });
+
   await t.test('a dry run discards the composer without saving a draft', async () => {
     const before = [...published];
     const response = await post({ text: 'Dry run', dryRun: true });
