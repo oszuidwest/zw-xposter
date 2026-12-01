@@ -494,6 +494,27 @@ function postButton(dialog, state = '') {
 }
 const ENABLED = ':not([aria-disabled="true"]):not([disabled])';
 
+const composerText = (box) => box.evaluate((el) => el.value ?? el.innerText);
+const sameText = (a, b) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
+
+// x-web restores the text of a post that failed to publish in the next composer.
+// Typing at the click point would insert the new text into the middle of it.
+async function typeIntoComposer(page, box, text) {
+  await humanClick(page, box);
+  if ((await composerText(box)).trim()) {
+    log('composer contains leftover text; clearing it');
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.press('Backspace');
+    if ((await composerText(box)).trim()) throw new Error('composer contains leftover text that could not be cleared');
+  }
+  await humanType(page, text);
+}
+
+// Publish only the requested text, nothing that was already in or added to the composer.
+async function checkComposerText(box, text) {
+  if (!sameText(await composerText(box), text)) throw new Error('composer text differs from the requested text');
+}
+
 // Close the open composer without saving a draft.
 async function discardComposer(page, dialog) {
   await page.keyboard.press('Escape');
@@ -592,8 +613,7 @@ async function createPost({ text, image, dryRun, skipCaptions }, signal, videoFi
         throw new Error('new composer contains stale media');
       }
       await pause(500, 1500);
-      await humanClick(page, box);
-      await humanType(page, text);
+      await typeIntoComposer(page, box, text);
 
       if (videoFile) {
         await mediaOperation('video', () => uploadVideo(page, dialog, videoFile, { throwIfCancelled: throwIfGone }));
@@ -630,6 +650,7 @@ async function createPost({ text, image, dryRun, skipCaptions }, signal, videoFi
         const attached = await dialog.getByText(CAPTION_ATTACHED).isVisible();
         if (attached !== (caption.captions === 'attached')) throw new Error('composer caption state changed before publication');
       }
+      await checkComposerText(box, text);
 
       if (dryRun) {
         const file = await screenshot(page, 'dry-run');
@@ -694,10 +715,10 @@ async function createReply({ text, inReplyTo, dryRun }, signal) {
       throw new Error('new reply composer contains stale media');
     }
     await pause(500, 1500);
-    await humanClick(page, box);
-    await humanType(page, text);
+    await typeIntoComposer(page, box, text);
     await postButton(dialog, ENABLED).waitFor({ timeout: 60_000 });
     await acknowledgeNotice(page);
+    await checkComposerText(box, text);
     throwIfGone();
 
     if (dryRun) {
