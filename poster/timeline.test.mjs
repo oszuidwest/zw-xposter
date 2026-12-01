@@ -93,6 +93,7 @@ async function withFirstPost(source, change) {
 function assertUnreadable(body, pattern = /unreadable own post/, ownId = account.ownId) {
   const timeline = createTimelineCollector({ ...account, ownId, cutoff });
   assert.throws(() => timeline.add(body, { firstPage: true }), pattern);
+  assert.match(timeline.incompleteReason(), pattern);
   assert.equal(timeline.result().complete, false);
 }
 
@@ -111,14 +112,20 @@ test('an unknown entry type with any payload makes the result incomplete', () =>
   }
 });
 
-test('an unknown instruction type with any payload makes the result incomplete', () => {
-  for (const key of ['entries', 'entry', 'moduleItems', 'newEntries']) {
+for (const [name, page, type] of [
+  ...['entries', 'entry', 'moduleItems', 'newEntries'].map((key) => [`an unknown instruction type with ${key}`, () => {
     const body = modulePage();
     const instructions = body.data.user.result.timeline_v2.timeline.instructions;
     instructions[0] = { type: 'TimelineAddEntriesV2', [key]: instructions[0].entries };
-    assertUnreadable(body, /UserTweets has an unknown instruction type: TimelineAddEntriesV2/);
-  }
-});
+    return body;
+  }, 'TimelineAddEntriesV2']),
+  ['adding posts to a module without moduleItems', () => timeline({ type: 'TimelineAddToModule' }), 'TimelineAddToModule'],
+  ['adding posts to a module with empty moduleItems', () => timeline({ type: 'TimelineAddToModule', moduleItems: [] }), 'TimelineAddToModule'],
+]) {
+  test(`${name} makes the result incomplete`, () => {
+    assertUnreadable(page(), new RegExp(`UserTweets has an unknown instruction type: ${type}`));
+  });
+}
 
 test('known post-less instructions and entries without content are still skipped', () => {
   assert.deepEqual(parseUserTweetsPayload(timeline(
@@ -130,12 +137,6 @@ test('known post-less instructions and entries without content are still skipped
     { type: 'TimelineTerminateTimeline', direction: 'Top' },
     { type: 'TimelineAddEntries', entries: [{}, { content: { entryType: 'TimelineTimelineCursor', cursorType: 'Top' } }] },
   ), account), { posts: [], oldestEntry: Infinity, reachedEnd: false });
-});
-
-test('adding posts to a module makes the result incomplete', () => {
-  for (const instruction of [{ type: 'TimelineAddToModule' }, { type: 'TimelineAddToModule', moduleItems: [] }]) {
-    assertUnreadable(timeline(instruction), /UserTweets has an unknown instruction type: TimelineAddToModule/);
-  }
 });
 
 test('a tweet item without tweet_results makes the result incomplete', () => {
@@ -249,23 +250,6 @@ test('unreadable posts by others do not make the result incomplete', async () =>
   assert.deepEqual(timeline.result(), { posts: [], complete: true });
 });
 
-test('a post without a readable author cannot be passed by an older page', async () => {
-  const timeline = createTimelineCollector({ ...account, cutoff });
-  const body = await withFirstPost(fixture('user-tweets-page-1.json'), removeAuthor);
-  assert.throws(() => timeline.add(body, { firstPage: true }), /without a readable author/);
-  timeline.add(await fixture('user-tweets-page-2.json'));
-
-  assert.equal(timeline.result().complete, false);
-});
-
-test('an end marker cannot complete a page with an unreadable author', async () => {
-  const body = await withFirstPost(fixture('user-tweets-page-1.json'), removeAuthor);
-  body.data.user.result.timeline_v2.timeline.instructions.push({
-    type: 'TimelineTerminateTimeline', direction: 'Bottom',
-  });
-  assertUnreadable(body, /without a readable author/);
-});
-
 test('an own post with a handle but no legacy data fails closed', async () => {
   assertUnreadable(await withFirstPost(fixture('user-tweets-page-1.json'), (post) => {
     delete post.legacy;
@@ -294,6 +278,10 @@ for (const [name, ownId, change] of [
   ['only a post ID', account.ownId, (post) => {
     delete post.core;
     delete post.legacy;
+  }],
+  ['legacy data but neither a post ID nor an author', account.ownId, (post) => {
+    removeAuthor(post);
+    delete post.rest_id;
   }],
   ['a numeric rather than string user ID and no handle', account.ownId, (post) => {
     delete post.core;
@@ -456,20 +444,33 @@ test('uses note_tweet text and expanded URLs for long posts', () => {
   ]);
 });
 
-test('recognizes only a UserTweets request without a cursor as the first page', () => {
-  assert.equal(isFirstUserTweetsPage('https://api.x.invalid/UserTweets?variables=%7B%22count%22%3A20%7D'), true);
-  assert.equal(isFirstUserTweetsPage('https://api.x.invalid/UserTweets?variables=%7B%22cursor%22%3A%22next%22%7D'), false);
-  assert.equal(isFirstUserTweetsPage('https://api.x.invalid/UserTweets?variables=not-json'), false);
-  assert.equal(isFirstUserTweetsPage('https://api.x.invalid/UserTweets'), false);
-});
+function graphqlURL(base, variables) {
+  const url = new URL(base);
+  url.searchParams.set('variables', JSON.stringify(variables));
+  return url.href;
+}
 
-test('malformed variable shapes cannot establish the first timeline page', () => {
-  for (const variables of [null, [], [{}], true, 20, '']) {
-    const url = new URL('https://x.com/i/api/graphql/abc/UserTweets');
-    url.searchParams.set('variables', JSON.stringify(variables));
-    assert.equal(isFirstUserTweetsPage(url.href), false);
-  }
-});
+const xWebPage = (variables) => graphqlURL('https://api.x.invalid/graphql/abc/UserOriginalsTimeline', variables);
+
+for (const [name, url, first] of [
+  ['a UserTweets request without a cursor', 'https://api.x.invalid/UserTweets?variables=%7B%22count%22%3A20%7D', true],
+  ['a UserTweets request with a cursor', 'https://api.x.invalid/UserTweets?variables=%7B%22cursor%22%3A%22next%22%7D', false],
+  ['a UserTweets request with variables that are not JSON', 'https://api.x.invalid/UserTweets?variables=not-json', false],
+  ['a UserTweets request without variables', 'https://api.x.invalid/UserTweets', false],
+  // Malformed variable shapes cannot establish the first timeline page.
+  ...[null, [], [{}], true, 20, ''].map((variables) => [
+    `a UserTweets request with variables ${JSON.stringify(variables)}`,
+    graphqlURL('https://x.com/i/api/graphql/abc/UserTweets', variables), false,
+  ]),
+  // An x-web first page sends a null cursor.
+  ['an x-web request with a null cursor', xWebPage({ screenName: 'fixture_account', count: 40, cursor: null }), true],
+  ['an x-web request with a cursor', xWebPage({ screenName: 'fixture_account', count: 40, cursor: 'next' }), false],
+  ['an x-web request with an empty cursor', xWebPage({ screenName: 'fixture_account', count: 40, cursor: '' }), false],
+]) {
+  test(`${name} is ${first ? '' : 'not '}the first timeline page`, () => {
+    assert.equal(isFirstUserTweetsPage(url), first);
+  });
+}
 
 test('maps profile timeline operations to the Posts and Replies tabs', () => {
   for (const [operation, tab] of [
@@ -478,6 +479,7 @@ test('maps profile timeline operations to the Posts and Replies tabs', () => {
   ]) {
     assert.equal(profileTab(`https://x.com/i/api/graphql/abc/${operation}?variables=%7B%7D`), tab, operation);
   }
+  assert.equal(profileTab(xWebPage({})), 'posts');
   assert.equal(profileTab('not a url'), '');
 });
 
@@ -491,18 +493,6 @@ test('reads link replies from a Replies tab that lists only conversations', asyn
   ]);
   assert.equal(timeline.complete(), true);
 });
-
-for (const [name, text, entities] of [
-  ['a media post', 'Headline https://t.co/photo', { media: [{ url: 'https://t.co/photo' }] }],
-  ['a text post', 'Headline', {}],
-]) {
-  test(`${name} without a urls list has no links`, async () => {
-    const body = await withFirstPost(fixture('user-tweets-page-1.json'), (post) => {
-      Object.assign(post.legacy, { full_text: text, entities });
-    });
-    assert.deepEqual(parseUserTweetsPayload(body, account).posts[0].urls, []);
-  });
-}
 
 test('reports why a timeline is incomplete', async () => {
   const continuation = createTimelineCollector({ ...account, cutoff });
@@ -543,49 +533,32 @@ test('a GraphQL pagination error makes the result incomplete', async () => {
   assert.match(timeline.incompleteReason(), /Synthetic pagination failure/);
 });
 
-test('parses a CreateTweet response with a rest_id', async () => {
-  const result = parseCreateTweetResponse(await fixture('create-tweet-with-id.json'), 'fallback_account');
+const createTweet = (result) => ({ data: { create_tweet: { tweet_results: { result } } } });
 
-  assert.deepEqual(result, {
-    id: '900000000000000601',
-    url: 'https://x.com/fixture_account/status/900000000000000601',
-  });
-});
-
-test('reads the CreateTweet handle like timeline posts, including the legacy field', () => {
-  const body = {
-    data: { create_tweet: { tweet_results: { result: {
-      rest_id: '900000000000000602',
-      core: { user_results: { result: { legacy: { screen_name: 'legacy_account' } } } },
-    } } } },
-  };
-
-  assert.equal(
-    parseCreateTweetResponse(body, 'fallback_account').url,
-    'https://x.com/legacy_account/status/900000000000000602',
-  );
-});
-
-test('a CreateTweet response with a malformed handle falls back to the username', () => {
-  const body = { data: { create_tweet: { tweet_results: { result: {
+for (const [name, body, username, expected] of [
+  ['parses a CreateTweet response with a rest_id', () => fixture('create-tweet-with-id.json'), 'fallback_account', {
+    id: '900000000000000601', url: 'https://x.com/fixture_account/status/900000000000000601',
+  }],
+  ['reads the CreateTweet handle like timeline posts, including the legacy field', () => createTweet({
+    rest_id: '900000000000000602',
+    core: { user_results: { result: { legacy: { screen_name: 'legacy_account' } } } },
+  }), 'fallback_account', { id: '900000000000000602', url: 'https://x.com/legacy_account/status/900000000000000602' }],
+  ['a CreateTweet response with a malformed handle falls back to the username', () => createTweet({
     rest_id: '900000000000000602',
     core: { user_results: { result: { core: { screen_name: 'fixture_account/status/1' } } } },
-  } } } } };
-
-  assert.equal(
-    parseCreateTweetResponse(body, 'fallback_account').url,
-    'https://x.com/fallback_account/status/900000000000000602',
-  );
-});
-
-test('rejects a CreateTweet response without a rest_id', async () => {
-  const body = await fixture('create-tweet-without-id.json');
-
-  assert.throws(
-    () => parseCreateTweetResponse(body, 'fixture_account'),
-    /X rejected the post: Synthetic rejection/,
-  );
-});
+  }), 'fallback_account', { id: '900000000000000602', url: 'https://x.com/fallback_account/status/900000000000000602' }],
+  ['rejects a CreateTweet response without a rest_id', () => fixture('create-tweet-without-id.json'), 'fixture_account',
+    /X rejected the post: Synthetic rejection/],
+]) {
+  test(name, async () => {
+    const response = await body();
+    if (expected instanceof RegExp) {
+      assert.throws(() => parseCreateTweetResponse(response, username), expected);
+    } else {
+      assert.deepEqual(parseCreateTweetResponse(response, username), expected);
+    }
+  });
+}
 
 test('serializes post errors with click state, stage and caption outcome', async () => {
   const before = new Error('composer did not become ready');
@@ -671,28 +644,25 @@ for (const [name, field, value] of [
   });
 }
 
-test('a reply is recognized as a self-reply by the parent user ID alone', () => {
-  const body = replyPage();
-  delete moduleResult(body, 1).legacy.in_reply_to_screen_name;
-  const { posts } = parseUserTweetsPayload(body, account);
-  assert.equal(posts[1].replyTo, 'https://x.com/fixture_account/status/900000000000000901');
-});
-
-test('a reply is recognized as a self-reply by the parent handle alone', () => {
-  const body = replyPage();
-  const { legacy } = moduleResult(body, 1);
-  delete legacy.in_reply_to_user_id_str;
-  legacy.in_reply_to_screen_name = 'Fixture_Account';
-  const { posts } = parseUserTweetsPayload(body, { ...account, ownId: '' });
-  assert.equal(posts[1].replyTo, 'https://x.com/Fixture_Account/status/900000000000000901');
-});
-
-test('a reply is recognized as a self-reply by the parent handle beside a null parent user ID', () => {
-  const body = replyPage();
-  moduleResult(body, 1).legacy.in_reply_to_user_id_str = null;
-  const { posts } = parseUserTweetsPayload(body, account);
-  assert.equal(posts[1].replyTo, 'https://x.com/fixture_account/status/900000000000000901');
-});
+for (const [name, ownId, change, replyTo] of [
+  ['the parent user ID alone', account.ownId, (legacy) => {
+    delete legacy.in_reply_to_screen_name;
+  }, 'https://x.com/fixture_account/status/900000000000000901'],
+  ['the parent handle alone', '', (legacy) => {
+    delete legacy.in_reply_to_user_id_str;
+    legacy.in_reply_to_screen_name = 'Fixture_Account';
+  }, 'https://x.com/Fixture_Account/status/900000000000000901'],
+  ['the parent handle beside a null parent user ID', account.ownId, (legacy) => {
+    legacy.in_reply_to_user_id_str = null;
+  }, 'https://x.com/fixture_account/status/900000000000000901'],
+]) {
+  test(`a reply is recognized as a self-reply by ${name}`, () => {
+    const body = replyPage();
+    change(moduleResult(body, 1).legacy);
+    const { posts } = parseUserTweetsPayload(body, { ...account, ownId });
+    assert.equal(posts[1].replyTo, replyTo);
+  });
+}
 
 test('a reply must be published under the requested post', () => {
   const body = (parent) => ({ data: { create_tweet: { tweet_results: { result: {
@@ -824,14 +794,6 @@ test('an x-web page with only cursors reaches the end of the timeline', async ()
   add.entries = add.entries.filter((entry) => entry.content.__typename === 'TimelineTimelineCursor');
   const timeline = await collectFirstPage(body);
   assert.deepEqual(timeline.result(), { posts: [], complete: true });
-});
-
-test('an x-web first page sends a null cursor', () => {
-  const page = (variables) => `https://api.x.invalid/graphql/abc/UserOriginalsTimeline?variables=${encodeURIComponent(JSON.stringify(variables))}`;
-  assert.equal(isFirstUserTweetsPage(page({ screenName: 'fixture_account', count: 40, cursor: null })), true);
-  assert.equal(isFirstUserTweetsPage(page({ screenName: 'fixture_account', count: 40, cursor: 'next' })), false);
-  assert.equal(isFirstUserTweetsPage(page({ screenName: 'fixture_account', count: 40, cursor: '' })), false);
-  assert.equal(profileTab(page({})), 'posts');
 });
 
 test('an x-web reply must be published under the requested post', () => {

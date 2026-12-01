@@ -99,7 +99,7 @@ func TestFallbackPersistsAcrossRestart(t *testing.T) {
 							Image any
 						}
 						testutil.Equal(t, json.NewDecoder(r.Body).Decode(&payload), nil)
-						testutil.Equal(t, payload.Text, postText(&item))
+						testutil.Equal(t, payload.Text, "Synthetic article "+item.Link)
 						current = "text"
 						if payload.Image != nil {
 							current = "image"

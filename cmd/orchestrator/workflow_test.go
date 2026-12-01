@@ -80,7 +80,7 @@ func TestPollVideoTakesPriority(t *testing.T) {
 							Image *struct{ Data string }
 						}
 						testutil.Equal(t, json.NewDecoder(r.Body).Decode(&payload), nil)
-						testutil.Equal(t, payload.Text, postText(&item))
+						testutil.Equal(t, payload.Text, "Synthetic article "+item.Link)
 						if payload.Image == nil {
 							t.Error("fallback image missing")
 						}
@@ -91,7 +91,7 @@ func TestPollVideoTakesPriority(t *testing.T) {
 					testutil.Equal(t, r.Header.Get("Content-Type"), "video/mp4")
 					text, err := base64.StdEncoding.DecodeString(r.Header.Get("X-Post-Text"))
 					testutil.Equal(t, err, nil)
-					testutil.Equal(t, string(text), postText(&item))
+					testutil.Equal(t, string(text), "Synthetic article "+item.Link)
 					body, err := io.ReadAll(r.Body)
 					testutil.Equal(t, err, nil)
 					testutil.Equal(t, string(body), string(mp4))
@@ -199,21 +199,37 @@ func TestPollAlertsAddedVideoBeforeCheckingX(t *testing.T) {
 	}, testNow.Add(-time.Minute))
 	testutil.NoError(t, fixture.app.store.Save())
 
-	testutil.ErrorContains(t, fixture.app.poll(t.Context()), "check X for existing posts")
+	mails, err := pollMailsResult(t, fixture)
+	testutil.ErrorContains(t, err, "check X for existing posts")
+	assertMails(t, mails, []string{"Video added after posting", "Condition: workflow:video-added:" + posted.GUID,
+		"Post: https://x.invalid/status/2", "Video: " + fixture.items[1].VideoURL})
 	fixture.assertCalls(1, 0)
 	testutil.Equal(t, reloadPollState(t, fixture).Items[posted.GUID].AwaitingVideo, false)
 }
 
 func TestPollRecoversPersistedPosting(t *testing.T) {
-	fixture := newPollTest(t, &pollTestOptions{initial: state.Entry{Status: state.StatusPosting, Attempts: 1}})
-	testutil.NoError(t, fixture.app.store.Save())
-	fixture.app.store = reloadPollState(t, fixture)
-	fixture.poll()
-	entry := reloadPollState(t, fixture).Items[fixture.item.GUID]
-	if entry.Status != state.StatusUncertain || entry.Attempts != 1 || !entry.NextAttemptAt.Equal(testNow.Add(5*time.Minute)) {
-		t.Fatalf("recovered entry = %#v", entry)
+	for _, tt := range []struct {
+		name    string
+		fixture func(*testing.T, *pollTestOptions) *pollTest
+		initial state.Entry
+	}{
+		{name: "headline", fixture: newPollTest, initial: state.Entry{Status: state.StatusPosting, Attempts: 1}},
+		{name: "interrupted link reply", fixture: newReplyTest,
+			initial: state.Entry{Status: state.StatusPosting, Attempts: 2, Format: state.FormatImage, PostURL: mainURL}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := tt.fixture(t, &pollTestOptions{initial: tt.initial})
+			testutil.NoError(t, fixture.app.store.Save())
+			fixture.app.store = reloadPollState(t, fixture)
+			fixture.poll()
+			entry := reloadPollState(t, fixture).Items[fixture.item.GUID]
+			if entry.Status != state.StatusUncertain || entry.Attempts != tt.initial.Attempts || entry.PostURL != tt.initial.PostURL ||
+				!entry.NextAttemptAt.Equal(testNow.Add(5*time.Minute)) {
+				t.Fatalf("recovered entry = %#v", entry)
+			}
+			fixture.assertCalls(0, 0)
+		})
 	}
-	fixture.assertCalls(0, 0)
 }
 
 func TestPollHealsFailedRecoverySave(t *testing.T) {
