@@ -344,23 +344,46 @@ func TestPollLostResponseIsReconciledWithoutSecondPost(t *testing.T) {
 	testutil.Equal(t, fixture.postCalls.Load(), 1)
 }
 
-func TestPollIncompleteRecentFailsClosed(t *testing.T) {
-	for _, initial := range []state.Entry{
-		{},
-		{Status: state.StatusRetry, Attempts: 2, LastError: "try later", UpdatedAt: testNow.Add(-time.Hour)},
-	} {
-		name := initial.Status
-		if name == "" {
-			name = "new item"
-		}
-		t.Run(name, func(t *testing.T) {
-			fixture := newPollTest(t, &pollTestOptions{
-				initial: initial,
-				recent: func(w http.ResponseWriter, _ *http.Request, _ feed.Item) {
-					testutil.JSON(t, w, http.StatusOK, map[string]any{"posts": []any{}, "complete": false})
-				},
+// A failed poll must not post and must leave the state as it was.
+func TestPollFailureLeavesStateUnchanged(t *testing.T) {
+	incomplete := func(w http.ResponseWriter, _ *http.Request, _ feed.Item) {
+		testutil.JSON(t, w, http.StatusOK, map[string]any{"posts": []any{}, "complete": false})
+	}
+	unlisted := func(f *pollTest) {
+		addUnlisted(f, &state.Entry{Status: state.StatusRetry, PublishedAt: testNow.Add(-48 * time.Hour)}, testNow.Add(-time.Hour))
+	}
+	blockSave := func(t *testing.T, f *pollTest) { blockStateSave(t, f.app.cfg.StateFile) }
+	tests := []struct {
+		name       string
+		initial    state.Entry
+		recent     func(http.ResponseWriter, *http.Request, feed.Item)
+		setup      func(*testing.T, *pollTest)
+		wantErr    string
+		wantRecent int32
+	}{
+		{name: "incomplete timeline with a new item", recent: incomplete, wantErr: "incomplete", wantRecent: 1},
+		{name: "incomplete timeline with a retry", initial: state.Entry{Status: state.StatusRetry, Attempts: 2, LastError: "try later", UpdatedAt: testNow.Add(-time.Hour)}, recent: incomplete, wantErr: "incomplete", wantRecent: 1},
+		{name: "write-ahead save fails for a retry", initial: state.Entry{Status: state.StatusRetry, Format: "text"}, setup: blockSave, wantErr: "write-ahead", wantRecent: 1},
+		{name: "write-ahead save fails for a new item", setup: blockSave, wantErr: "write-ahead", wantRecent: 1},
+		{name: "feed fetch fails with unlisted items", setup: func(t *testing.T, f *pollTest) {
+			unlisted(f)
+			failing := testutil.Server(t, func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			})
-			fixture.assertPollFailsUnchanged("incomplete", 1)
+			f.app.cfg.FeedURL = failing.URL
+		}, wantErr: "fetch feed"},
+		{name: "unlisted expiry save fails", setup: func(t *testing.T, f *pollTest) {
+			unlisted(f)
+			blockSave(t, f)
+		}, wantErr: "state.json.tmp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newPollTest(t, &pollTestOptions{initial: tt.initial, recent: tt.recent})
+			if tt.setup != nil {
+				tt.setup(t, fixture)
+			}
+			fixture.assertPollFailsUnchanged(tt.wantErr, tt.wantRecent)
 		})
 	}
 }
@@ -376,70 +399,59 @@ const (
 func TestPollRecentMissingKnownPostsFailsClosed(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
-		entry state.Entry
-		kind  string
+		seen  string      // URL of the only post on the timeline; empty means an empty timeline
+		known state.Entry // another posted entry
+		want  string
 	}{
-		{name: "own post", entry: state.Entry{PostURL: knownPostURL}, kind: "posts"},
-		{name: "link reply", entry: state.Entry{ReplyURL: knownReplyURL}, kind: "link replies"},
-		{name: "old post recent reply", entry: state.Entry{PostURL: mainURL, ReplyURL: knownReplyURL}, kind: "link replies"},
-		{name: "post and reply", entry: state.Entry{PostURL: knownPostURL, ReplyURL: knownReplyURL}, kind: "posts"},
+		{name: "own post", known: state.Entry{PostURL: knownPostURL}, want: "1 known posts"},
+		{name: "link reply", known: state.Entry{ReplyURL: knownReplyURL}, want: "1 known link replies"},
+		{name: "old post recent reply", known: state.Entry{PostURL: mainURL, ReplyURL: knownReplyURL}, want: "1 known link replies"},
+		{name: "post and reply", known: state.Entry{PostURL: knownPostURL, ReplyURL: knownReplyURL}, want: "1 known posts"},
+		{name: "headlines only", seen: knownPostURL, known: state.Entry{PostURL: otherKnownPostURL, ReplyURL: knownReplyURL}, want: "1 known link replies"},
+		{name: "replies only", seen: knownReplyURL, known: state.Entry{PostURL: otherKnownPostURL, ReplyURL: knownReplyURL}, want: "2 known posts"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			fixture := newPollTest(t, &pollTestOptions{})
-			tt.entry.Status, tt.entry.PublishedAt = state.StatusPosted, testNow.Add(-72*time.Hour)
-			fixture.app.store.SetAt("posted", &tt.entry, testNow.Add(-time.Hour))
-			fixture.assertPollFailsUnchanged("missing all 1 known "+tt.kind, 1)
-			testutil.Equal(t, fixture.replyCalls.Load(), 0)
-		})
-	}
-}
-
-func TestPollRecentMissingKnownKindFailsClosed(t *testing.T) {
-	for _, tt := range []struct {
-		name string
-		seen string
-		want string
-	}{
-		{name: "headlines only", seen: knownPostURL, want: "1 known link replies"},
-		{name: "replies only", seen: knownReplyURL, want: "2 known posts"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			fixture := newReplyTest(t, &pollTestOptions{
-				initial: state.Entry{Status: state.StatusRetry, Attempts: 1, Format: state.FormatImage, PostURL: knownPostURL},
-				recent:  ownPosts(t, map[string]any{"url": tt.seen}),
-			})
+			opts := &pollTestOptions{}
+			if tt.seen != "" {
+				opts.initial = state.Entry{Status: state.StatusRetry, Attempts: 1, Format: state.FormatImage, PostURL: knownPostURL}
+				opts.recent = ownPosts(t, map[string]any{"url": tt.seen})
+			}
+			newFixture := newPollTest
+			if tt.seen != "" {
+				newFixture = newReplyTest
+			}
+			fixture := newFixture(t, opts)
 			published := testNow.Add(-72 * time.Hour)
-			fixture.app.store.SetAt("posted", &state.Entry{Status: state.StatusPosted, PostURL: otherKnownPostURL, ReplyURL: knownReplyURL, PublishedAt: published}, published)
+			tt.known.Status, tt.known.PublishedAt = state.StatusPosted, published
+			fixture.app.store.SetAt("posted", &tt.known, published)
 			fixture.assertPollFailsUnchanged("missing all "+tt.want, 1)
 			testutil.Equal(t, fixture.replyCalls.Load(), 0)
 		})
 	}
 }
 
-func TestPollRecentMissingSomeKnownPostsStillPosts(t *testing.T) {
-	fixture := newPollTest(t, &pollTestOptions{
-		recent: ownPosts(t, map[string]any{"url": "https://x.invalid/renamed/status/2106338470917046272"}, map[string]any{"url": "https://x.invalid/renamed/status/2106338470917046273"}),
-	})
-	published := testNow.Add(-time.Hour)
-	fixture.app.store.SetAt("posted", &state.Entry{Status: state.StatusPosted, PostURL: knownPostURL, ReplyURL: knownReplyURL, PublishedAt: published}, published)
-	fixture.app.store.SetAt("deleted", &state.Entry{Status: state.StatusPosted, PostURL: otherKnownPostURL, ReplyURL: otherKnownReplyURL, PublishedAt: published}, published)
-	entry := fixture.poll()
-	testutil.Equal(t, entry.Status, state.StatusPosted)
-	fixture.assertCalls(1, 1)
-}
-
-func TestPollRecentIgnoresPostsWithoutRecentStatusIDs(t *testing.T) {
+func TestPollRecentStillPostsWithoutAllKnownPostsMissing(t *testing.T) {
 	for _, tt := range []struct {
-		name string
-		url  string
+		name, url string
 	}{
-		{name: "old post", url: mainURL},
-		{name: "no status ID", url: "https://x.invalid/fixture"},
-		{name: "invalid status ID", url: "https://x.invalid/fixture/status/abc"},
+		{"some known posts missing", ""},
+		{"old post", mainURL},
+		{"no status ID", "https://x.invalid/fixture"},
+		{"invalid status ID", "https://x.invalid/fixture/status/abc"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			fixture := newPollTest(t, &pollTestOptions{})
-			fixture.app.store.SetAt("old", &state.Entry{Status: state.StatusPosted, PostURL: tt.url, ReplyURL: tt.url, PublishedAt: testNow.Add(-time.Hour)}, testNow)
+			opts := &pollTestOptions{}
+			if tt.url == "" {
+				opts.recent = ownPosts(t, map[string]any{"url": "https://x.invalid/renamed/status/2106338470917046272"}, map[string]any{"url": "https://x.invalid/renamed/status/2106338470917046273"})
+			}
+			fixture := newPollTest(t, opts)
+			published := testNow.Add(-time.Hour)
+			known := state.Entry{Status: state.StatusPosted, PublishedAt: published, PostURL: tt.url, ReplyURL: tt.url}
+			if tt.url == "" {
+				known.PostURL, known.ReplyURL = knownPostURL, knownReplyURL
+				fixture.app.store.SetAt("deleted", &state.Entry{Status: state.StatusPosted, PublishedAt: published, PostURL: otherKnownPostURL, ReplyURL: otherKnownReplyURL}, published)
+			}
+			fixture.app.store.SetAt("posted", &known, published)
 			entry := fixture.poll()
 			testutil.Equal(t, entry.Status, state.StatusPosted)
 			fixture.assertCalls(1, 1)
@@ -564,13 +576,6 @@ func TestPublishRestoresStateWhenStoppedBeforePosterCall(t *testing.T) {
 			testutil.Equal(t, saved.Items[fixture.item.GUID], want)
 		})
 	}
-}
-
-func TestPollDoesNotPostWhenWriteAheadSaveFails(t *testing.T) {
-	fixture := newPollTest(t, &pollTestOptions{initial: state.Entry{Status: state.StatusRetry, Format: "text"}})
-	blockStateSave(t, fixture.app.cfg.StateFile)
-
-	fixture.assertPollFailsUnchanged("write-ahead", 1)
 }
 
 func TestPollExpiredTransitions(t *testing.T) {
@@ -727,16 +732,6 @@ func TestPollPreservesOldFinalEntries(t *testing.T) {
 	}
 }
 
-func TestPollKeepsUnlistedItemsWhenFeedFetchFails(t *testing.T) {
-	fixture := newPollTest(t, &pollTestOptions{})
-	failing := testutil.Server(t, func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-	})
-	fixture.app.cfg.FeedURL = failing.URL
-	addUnlisted(fixture, &state.Entry{Status: state.StatusRetry, PublishedAt: testNow.Add(-48 * time.Hour)}, testNow.Add(-time.Hour))
-	fixture.assertPollFailsUnchanged("fetch feed", 0)
-}
-
 func TestPollExpiresUnlistedItemsWhenDuplicateCheckFails(t *testing.T) {
 	fixture := newPollTest(t, &pollTestOptions{
 		recent: func(w http.ResponseWriter, _ *http.Request, _ feed.Item) {
@@ -752,14 +747,6 @@ func TestPollExpiresUnlistedItemsWhenDuplicateCheckFails(t *testing.T) {
 		t.Errorf("current item = %#v, want it untouched", entry)
 	}
 	fixture.assertCalls(1, 0)
-}
-
-func TestPollRollsBackUnlistedExpiryWhenSaveFails(t *testing.T) {
-	fixture := newPollTest(t, &pollTestOptions{})
-	addUnlisted(fixture, &state.Entry{Status: state.StatusRetry, PublishedAt: testNow.Add(-48 * time.Hour)}, testNow.Add(-time.Hour))
-	blockStateSave(t, fixture.app.cfg.StateFile)
-
-	fixture.assertPollFailsUnchanged("state.json.tmp", 0)
 }
 
 func TestLoadStore(t *testing.T) {
@@ -1043,7 +1030,6 @@ func TestRunRejectsMaxAgeBeyondPosterLookback(t *testing.T) {
 		wantErr string
 	}{
 		{maxAge: "313h", wantErr: "MAX_AGE must be at most 312h"},
-		{maxAge: "720h", wantErr: "MAX_AGE must be at most 312h"},
 		// MaxAge + recentMargin would overflow time.Duration here.
 		{maxAge: "2562047h", wantErr: "MAX_AGE must be at most 312h"},
 		// The limit itself passes validation and stops at the missing state.

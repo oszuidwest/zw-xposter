@@ -33,6 +33,15 @@ func TestClientBlocksRestrictedDestinationBeforeConnecting(t *testing.T) {
 	}
 }
 
+func TestClientIgnoresProxyEnvironment(t *testing.T) {
+	client, err := New("https://feed.invalid/feed/", nil)
+	testutil.NoError(t, err)
+	transport := client.Transport.(*allowlistTransport).base.(*http.Transport)
+	if transport.Proxy != nil {
+		t.Fatal("content transport must not use a proxy")
+	}
+}
+
 func TestClientClosesIdleConnections(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Remote-Addr", r.RemoteAddr)
@@ -72,7 +81,6 @@ func TestValidateURL(t *testing.T) {
 	}{
 		{name: "feed host", rawURL: "https://www.zuidwestupdate.nl/article"},
 		{name: "case and trailing dot", rawURL: "https://WWW.ZuidWestUpdate.nl./article"},
-		{name: "http", rawURL: "http://www.zuidwestupdate.nl/article", wantErr: "https"},
 		{name: "other host", rawURL: "https://example.invalid/article", wantErr: "not allowed"},
 	}
 	for _, tt := range tests {

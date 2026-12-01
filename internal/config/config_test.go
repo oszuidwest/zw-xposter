@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,33 +47,26 @@ func TestLoadAllowedHosts(t *testing.T) {
 }
 
 func TestLoadGraphConfiguration(t *testing.T) {
-	t.Setenv("GRAPH_TENANT_ID", "tenant")
-	t.Setenv("GRAPH_CLIENT_ID", "client")
-	t.Setenv("GRAPH_CLIENT_SECRET", "secret")
-	t.Setenv("GRAPH_FROM_ADDRESS", "sender@example.com")
-	t.Setenv("ALERT_RECIPIENTS", "one@example.com, two@example.com")
+	for name, complete := range map[string]bool{"complete": true, "partial configuration disables alerting": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("GRAPH_TENANT_ID", "tenant")
+			t.Setenv("GRAPH_CLIENT_ID", "client")
+			t.Setenv("GRAPH_CLIENT_SECRET", "secret")
+			t.Setenv("GRAPH_FROM_ADDRESS", "sender@example.com")
+			t.Setenv("ALERT_RECIPIENTS", "one@example.com, two@example.com")
+			if !complete {
+				for _, key := range []string{"GRAPH_CLIENT_ID", "GRAPH_CLIENT_SECRET", "GRAPH_FROM_ADDRESS", "ALERT_RECIPIENTS"} {
+					t.Setenv(key, "")
+				}
+			}
 
-	cfg, err := Load()
-	testutil.NoError(t, err)
-	if !cfg.Graph.Complete() {
-		t.Fatal("Graph.Complete() = false, want true")
-	}
-	if len(cfg.Graph.Recipients) != 2 || cfg.Graph.Recipients[1] != "two@example.com" {
-		t.Errorf("Recipients = %v", cfg.Graph.Recipients)
-	}
-}
-
-func TestLoadPartialGraphConfigurationDisablesAlerting(t *testing.T) {
-	t.Setenv("GRAPH_TENANT_ID", "tenant")
-	t.Setenv("GRAPH_CLIENT_ID", "")
-	t.Setenv("GRAPH_CLIENT_SECRET", "")
-	t.Setenv("GRAPH_FROM_ADDRESS", "")
-	t.Setenv("ALERT_RECIPIENTS", "")
-
-	cfg, err := Load()
-	testutil.NoError(t, err)
-	if cfg.Graph.Complete() {
-		t.Fatal("partial Graph configuration unexpectedly enabled alerting")
+			cfg, err := Load()
+			testutil.NoError(t, err)
+			testutil.Equal(t, cfg.Graph.Complete(), complete)
+			if complete && !slices.Equal(cfg.Graph.Recipients, []string{"one@example.com", "two@example.com"}) {
+				t.Errorf("Recipients = %v", cfg.Graph.Recipients)
+			}
+		})
 	}
 }
 
@@ -110,10 +104,10 @@ func TestLoadLinkInReply(t *testing.T) {
 		wantText  string
 		wantError string
 	}{
-		{name: "defaults", wantOn: true, wantText: defaultReplyText},
-		{name: "disabled", enabled: "false", wantText: defaultReplyText},
+		{name: "defaults", wantOn: true, wantText: "👉 Lees het hele verhaal:"},
+		{name: "disabled", enabled: "false", wantText: "👉 Lees het hele verhaal:"},
 		{name: "custom text is trimmed", text: "  Lees meer 👇 ", wantOn: true, wantText: "Lees meer 👇"},
-		{name: "blank text uses the default", text: " ", wantOn: true, wantText: defaultReplyText},
+		{name: "blank text uses the default", text: " ", wantOn: true, wantText: "👉 Lees het hele verhaal:"},
 		{name: "invalid switch", enabled: "sometimes", wantError: "LINK_IN_REPLY"},
 		{name: "text too long", text: strings.Repeat("é", 201), wantError: "REPLY_TEXT must be at most 200 characters"},
 	}

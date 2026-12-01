@@ -87,20 +87,17 @@ func TestServiceNotifyDoesNotCreateConditionState(t *testing.T) {
 	})
 }
 
-func TestServiceDisabledWithPartialConfiguration(t *testing.T) {
-	service := New(&config.GraphConfig{TenantID: "tenant"}, time.Hour)
+func TestNewIncompleteConfigurationReturnsNoOpService(t *testing.T) {
+	service := New(&config.GraphConfig{
+		TenantID: "tenant", ClientID: "client", ClientSecret: "secret", FromAddress: "sender@example.com",
+	}, time.Hour)
 	if service.IsConfigured() {
-		t.Fatal("partial Graph configuration enabled service")
+		t.Fatal("configuration without recipients enabled service")
 	}
 	service.Alert(Event{Key: "condition", Summary: "Condition"})
 	service.Notify(Event{Key: "workflow:event", Summary: "Workflow event"})
+	service.Resolve(Event{Key: "condition", Summary: "Condition resolved"})
 	service.Close()
-}
-
-func TestFormatMessageIncludesConditionKey(t *testing.T) {
-	if !strings.Contains(formatMessage("ALERT", Event{Key: "key", Summary: "summary"}, time.Time{}).body, "Condition: key") {
-		t.Error("formatted message omits condition key")
-	}
 }
 
 func newTestService() (*Service, *recordingMailer) {

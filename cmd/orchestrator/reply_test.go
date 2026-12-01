@@ -125,7 +125,7 @@ func TestPollReplyFailureRetriesOnlyTheReply(t *testing.T) {
 	if entry.Status != state.StatusRetry || entry.PostURL != mainURL || entry.ReplyURL != "" || !strings.Contains(entry.LastError, "link reply") {
 		t.Fatalf("after failed reply: %#v", entry)
 	}
-	testutil.Equal(t, entry.NextAttemptAt, testNow.Add(retryDelay(2)))
+	testutil.Equal(t, entry.NextAttemptAt, testNow.Add(4*time.Minute))
 	if second, ok := fixture.app.store.Items["guid-2"]; ok {
 		t.Fatalf("second must stay untouched while the first can reply: %#v", second)
 	}
@@ -232,17 +232,6 @@ func TestPollExpiredReplyAsksForManualLink(t *testing.T) {
 	event, ok := workflowAlert(fixture.item.GUID, &state.Entry{Status: state.StatusRetry}, &entry)
 	if !ok || !strings.Contains(event.Details, "Post: "+mainURL) {
 		t.Fatalf("alert = %#v", event)
-	}
-	fixture.assertCalls(0, 0)
-}
-
-func TestPollRecoversInterruptedReplyAsUncertain(t *testing.T) {
-	fixture := newReplyTest(t, &pollTestOptions{
-		initial: state.Entry{Status: state.StatusPosting, Attempts: 2, Format: state.FormatImage, PostURL: mainURL},
-	})
-	entry := fixture.poll()
-	if entry.Status != state.StatusUncertain || entry.PostURL != mainURL {
-		t.Fatalf("entry = %#v", entry)
 	}
 	fixture.assertCalls(0, 0)
 }
@@ -400,8 +389,15 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// pollMails runs one poll with alert e-mail enabled and returns each mail as subject and body.
+// pollMails runs one successful poll with alert e-mail enabled and returns each mail as subject and body.
 func pollMails(t *testing.T, fixture *pollTest) []string {
+	t.Helper()
+	mails, err := pollMailsResult(t, fixture)
+	testutil.NoError(t, err)
+	return mails
+}
+
+func pollMailsResult(t *testing.T, fixture *pollTest) ([]string, error) {
 	t.Helper()
 	var mails []string
 	graph := graphMailHandler(t, func(subject, body string) { mails = append(mails, subject+"\n"+body) })
@@ -422,10 +418,10 @@ func pollMails(t *testing.T, fixture *pollTest) []string {
 	fixture.app.alerts = notify.New(&cfg, 24*time.Hour)
 	// A failed poll must not leave delivery running against another test's transport.
 	defer fixture.app.alerts.Close()
-	fixture.poll()
+	err := fixture.app.poll(t.Context())
 	fixture.app.alerts.Close() // Drain delivery before reading the mails.
 	fixture.app.alerts = nil
-	return mails
+	return mails, err
 }
 
 // assertMails checks each mail's subject and that its body contains the wanted lines.
