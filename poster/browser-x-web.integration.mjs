@@ -181,14 +181,14 @@ test('poster HTTP workflow against the x-web client', { timeout: 600_000 }, asyn
 
   await t.test('clears text that a failed post left in the composer', async () => {
     const page = context.pages()[0];
-    await page.evaluate(() => localStorage.setItem('offline-unsent', 'Kop van een post die niet geplaatst werd'));
+    await page.evaluate(() => globalThis.localStorage.setItem('offline-unsent', 'Kop van een post die niet geplaatst werd'));
     const response = await post({ text: 'Nieuwe kop' });
     const result = await response.json();
     assert.equal(response.status, 200, result.error);
     assert.equal(published.at(-1), 'Nieuwe kop');
     assert.ok(logs.some((line) => line.endsWith('composer contains leftover text; clearing it')));
 
-    await page.evaluate(() => localStorage.setItem('offline-unsent', 'Oud antwoord'));
+    await page.evaluate(() => globalThis.localStorage.setItem('offline-unsent', 'Oud antwoord'));
     const reply = await fetch(`${base}/reply`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
