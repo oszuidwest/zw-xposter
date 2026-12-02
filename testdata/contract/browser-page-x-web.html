@@ -34,7 +34,7 @@
 <article>
   <a href="/fixture_account/status/900000000000000601">9:55 · 29 nov 2026</a>
   <div role="group">
-    <div data-engagement-action="reply"><a aria-label="0 Antwoorden. Antwoord" href="/compose/post?in_reply_to=900000000000000601">💬</a></div>
+    <div data-engagement-action="reply"><button type="button" aria-label="0 Antwoorden. Antwoord">💬</button></div>
   </div>
 </article>
 <script>
@@ -58,7 +58,7 @@
     composer.hidden = false;
   };
   document.querySelector('#sidebar-compose-post').onclick = (event) => open(event);
-  document.querySelector('[data-engagement-action=reply] a').onclick = (event) => open(event, '900000000000000601');
+  document.querySelector('[data-engagement-action=reply] button').onclick = (event) => open(event, '900000000000000601');
   textarea.oninput = () => {
     postButton.disabled = !textarea.value.trim();
     localStorage.setItem('offline-unsent', textarea.value);
