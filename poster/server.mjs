@@ -699,16 +699,17 @@ async function createReply({ text, inReplyTo, dryRun }, signal) {
     throwIfGone();
     await page.goto(`https://x.com/${USERNAME}/status/${id}`, { waitUntil: 'domcontentloaded' });
     // Its timestamp links to the post itself; replies below link to their own IDs.
-    // x-web has no time element, but only the post's own reply action targets its ID.
-    const replyAction = page.locator(`[data-engagement-action="reply"] a[href$="/compose/post?in_reply_to=${id}"]`);
-    const post = page.locator('article[data-testid="tweet"]').filter({ has: page.locator(`a[href$="/status/${id}" i] time`) })
-      .or(page.locator('article').filter({ has: replyAction }))
+    // x-web's timestamp has no time element, so its article must also hold a reply button.
+    const ownLink = `a[href$="/status/${id}" i]`;
+    const replyButton = '[data-testid="reply"], [data-engagement-action="reply"] button';
+    const post = page.locator('article[data-testid="tweet"]').filter({ has: page.locator(`${ownLink} time`) })
+      .or(page.locator('article').filter({ has: page.locator(ownLink) }).filter({ has: page.locator(replyButton) }))
       .first();
     await post.waitFor();
     await pause(1500, 4000);
     throwIfGone();
 
-    await humanClick(page, post.locator('[data-testid="reply"]').or(replyAction).first());
+    await humanClick(page, post.locator(replyButton).first());
     const { dialog, box } = composer(page);
     await box.waitFor();
     if (await dialog.locator(ANY_ATTACHMENT).count()) {
