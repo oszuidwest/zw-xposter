@@ -1,6 +1,6 @@
 module github.com/oszuidwest/zw-xposter
 
-go 1.27.4
+go 1.27.5
 
 // npm packages under node_modules may contain Go sources.
 ignore ./poster/node_modules
