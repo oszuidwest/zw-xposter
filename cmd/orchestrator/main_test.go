@@ -305,6 +305,20 @@ func TestPollPostTransitions(t *testing.T) {
 	}
 }
 
+func TestPollWaitsForTitle(t *testing.T) {
+	fixture := newPollTest(t, &pollTestOptions{})
+	fixture.items[0].Title = ""
+
+	entry := fixture.poll()
+	testutil.Equal(t, entry, state.Entry{})
+	fixture.assertCalls(1, 0)
+
+	fixture.items[0].Title = fixture.item.Title
+	entry = fixture.poll()
+	testutil.Equal(t, entry.Status, state.StatusPosted)
+	fixture.assertCalls(2, 1)
+}
+
 func TestPollLostResponseIsReconciledWithoutSecondPost(t *testing.T) {
 	var clock atomic.Int64
 	clock.Store(testNow.UnixNano())
@@ -337,6 +351,7 @@ func TestPollLostResponseIsReconciledWithoutSecondPost(t *testing.T) {
 	}
 
 	clock.Store(testNow.Add(uncertainMinimum).UnixNano())
+	fixture.items[0].Title = "" // Reconciliation needs only the link.
 	entry := fixture.poll()
 	if entry.Status != state.StatusPosted || !entry.FoundOnX {
 		t.Errorf("reconciled entry = %#v, want posted and found_on_x", entry)

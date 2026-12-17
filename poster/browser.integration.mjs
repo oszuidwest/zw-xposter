@@ -271,17 +271,22 @@ test('poster HTTP workflow with an offline browser', { timeout: 900_000 }, async
   await t.test('validates requests before browser work and keeps readiness passive', async () => {
     assert.equal((await fetch(`${base}/ready`)).status, 503);
     assert.equal((await fetch(`${base}/health`)).status, 200);
-    assert.equal((await post(' ')).status, 400);
-    assert.equal((await fetch(`${base}/post-video`, { method: 'POST' })).status, 400);
-    assert.equal((await postVideo(' ', Buffer.from('video'))).status, 400);
+    // The orchestrator retries only a failure the poster confirms happened before any click.
+    const rejected = async (response) => {
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).clicked, false);
+    };
+    await rejected(await post(' '));
+    await rejected(await post('Text', undefined, { mime: 'image/png' }));
+    await rejected(await fetch(`${base}/post-video`, { method: 'POST' }));
+    await rejected(await postVideo(' ', Buffer.from('video')));
     for (const body of [{ text: ' ', inReplyTo: parent }, { text: 'Link' }, { text: 'Link', inReplyTo: 'https://x.com/other_account/status/1' }, { text: 'Link', inReplyTo: `${parent}/photo/1` }]) {
-      assert.equal((await reply(body)).status, 400);
+      await rejected(await reply(body));
     }
-    const localPath = await fetch(`${base}/post`, {
+    await rejected(await fetch(`${base}/post`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: 'invalid', videoFile: '/etc/passwd' }),
-    });
-    assert.equal(localPath.status, 400);
+    }));
     for (const hours of [0, -1, 337, 'invalid']) {
       assert.equal((await fetch(`${base}/recent?hours=${hours}`)).status, 400);
     }

@@ -467,6 +467,11 @@ func (a *app) processItem(ctx context.Context, item *feed.Item, workflow *pollSt
 		slog.Info("another feed entry for this article has or may have its headline on X; waiting", "title", item.Title, "owner_guid", owner)
 		return nil
 	}
+	if entry.PostURL == "" && item.Title == "" {
+		// A new post needs its headline; wait until the feed has one.
+		slog.Info("feed item has no title yet; waiting", "guid", item.GUID, "link", item.Link)
+		return nil
+	}
 
 	if workflow.attempted && !a.cfg.DryRun {
 		select {
