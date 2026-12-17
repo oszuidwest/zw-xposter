@@ -842,8 +842,8 @@ function send(res, status, body) {
 }
 
 // A rejected request never reached the browser, so the orchestrator may retry it.
-function reject(res, error) {
-  send(res, 400, { error, clicked: false });
+function reject(res, message) {
+  send(res, 400, postErrorResponse(new Error(message)));
 }
 
 async function postAndSend(res, post, videoFile, create = createPost) {
@@ -909,7 +909,7 @@ export const server = http.createServer(async (req, res) => {
         text = videoPostText(req.headers['x-post-text']);
         if (req.headers['x-post-captions'] && req.headers['x-post-captions'] !== 'none') throw new Error('X-Post-Captions must be none or absent');
       } catch (err) {
-        return send(res, 400, postErrorResponse(err));
+        return reject(res, err.message);
       }
       const video = await receiveVideo(req);
       try {
