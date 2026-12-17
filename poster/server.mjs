@@ -73,7 +73,7 @@ const STATUS_URL = /^https:\/\/x\.com\/(\w{1,15})\/status\/(\d+)$/;
 
 let context;
 let tab;
-let loggedIn = false;
+let loggedIn = null;
 let sessionCheckedAt = 0;
 let loginFailedAt = 0;
 // The backoff repeats why the last login failed.
@@ -316,7 +316,7 @@ async function isLoggedIn(page) {
 }
 
 async function checkSession(page) {
-  let active = false;
+  let active = null;
   try {
     active = await isLoggedIn(page);
   } finally {
@@ -443,7 +443,7 @@ function throwIfLoginBlocked() {
 
 async function runSessionChecks() {
   while (!shuttingDown) {
-    await sleep(sessionCheckDelay());
+    await sleep(sessionCheckDelay(loggedIn));
     if (shuttingDown) return;
     await exclusive(async () => {
       // Checked in the queue, as a login may have failed while this waited.
@@ -944,7 +944,8 @@ if (import.meta.main) {
       log('initial login failed:', err.message, `(screenshot: ${await screenshot(page, 'startup')})`);
     }
   });
-  runSessionChecks().catch((err) => log('session checker stopped:', err.message));
+  // The first delay depends on how the startup check ended.
+  queue.then(runSessionChecks).catch((err) => log('session checker stopped:', err.message));
 
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, async () => {
