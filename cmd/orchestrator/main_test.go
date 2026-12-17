@@ -310,7 +310,9 @@ func TestPollWaitsForTitle(t *testing.T) {
 	fixture.items[0].Title = ""
 
 	entry := fixture.poll()
-	testutil.Equal(t, entry, state.Entry{})
+	if entry.Status != state.StatusRetry || entry.Attempts != 0 || !strings.Contains(entry.LastError, "no title") {
+		t.Fatalf("untitled entry = %#v, want a pending retry without attempts", entry)
+	}
 	fixture.assertCalls(1, 0)
 
 	fixture.items[0].Title = fixture.item.Title

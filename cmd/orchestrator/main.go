@@ -658,9 +658,10 @@ func (a *app) publish(ctx context.Context, item *feed.Item, entry *state.Entry) 
 // Preparation and state-save errors stop the poll.
 func (a *app) publishPost(ctx context.Context, item *feed.Item, entry *state.Entry) error {
 	if item.Title == "" {
-		// A new post needs its headline; wait until the feed has one.
+		// A new post needs its headline. The entry stays pending, so a long wait still alerts.
+		entry.Status, entry.LastError = state.StatusRetry, "the feed item has no title yet"
 		slog.Info("feed item has no title yet; waiting", "guid", item.GUID, "link", item.Link)
-		return nil
+		return a.record(item.GUID, entry)
 	}
 	log := slog.With("title", item.Title, "link", item.Link)
 	for {
