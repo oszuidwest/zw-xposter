@@ -134,6 +134,7 @@ func TestPollReplyFailureRetriesOnlyTheReply(t *testing.T) {
 
 	fail.Store(false)
 	clock.Store(entry.NextAttemptAt.UnixNano())
+	fixture.items[0].Title = "" // The link reply needs no headline.
 	entry = fixture.poll()
 	if entry.Status != state.StatusPosted || entry.ReplyURL != replyURL || entry.PostURL != mainURL {
 		t.Fatalf("after retry: %#v", entry)

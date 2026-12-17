@@ -841,6 +841,11 @@ function send(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+// A rejected request never reached the browser, so the orchestrator may retry it.
+function reject(res, message) {
+  send(res, 400, postErrorResponse(new Error(message)));
+}
+
 async function postAndSend(res, post, videoFile, create = createPost) {
   const kind = (videoFile && 'video') || (create === createReply && 'reply');
   log(kind ? `posting ${kind}:` : 'posting:', post.text.split('\n')[0].slice(0, 100));
@@ -885,23 +890,15 @@ export const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/post') {
       const payload = await readJSON(req);
-      if (payload.videoFile) return send(res, 400, { error: 'use /post-video to upload a video' });
-      if (typeof payload.text !== 'string' || !payload.text.trim()) {
-        return send(res, 400, { error: 'text is required' });
-      }
-      if (payload.image && (!payload.image.mime || !payload.image.data)) {
-        return send(res, 400, { error: 'image needs mime and data' });
-      }
+      if (payload.videoFile) return reject(res, 'use /post-video to upload a video');
+      if (typeof payload.text !== 'string' || !payload.text.trim()) return reject(res, 'text is required');
+      if (payload.image && (!payload.image.mime || !payload.image.data)) return reject(res, 'image needs mime and data');
       return await postAndSend(res, payload);
     }
     if (req.method === 'POST' && url.pathname === '/reply') {
       const payload = await readJSON(req);
-      if (typeof payload.text !== 'string' || !payload.text.trim()) {
-        return send(res, 400, { error: 'text is required' });
-      }
-      if (!ownStatusID(payload.inReplyTo)) {
-        return send(res, 400, { error: `inReplyTo must be a post URL of @${USERNAME}` });
-      }
+      if (typeof payload.text !== 'string' || !payload.text.trim()) return reject(res, 'text is required');
+      if (!ownStatusID(payload.inReplyTo)) return reject(res, `inReplyTo must be a post URL of @${USERNAME}`);
       return await postAndSend(res, { text: payload.text, inReplyTo: payload.inReplyTo, dryRun: payload.dryRun }, undefined, createReply);
     }
     if (req.method === 'POST' && url.pathname === '/post-video') {
@@ -912,7 +909,7 @@ export const server = http.createServer(async (req, res) => {
         text = videoPostText(req.headers['x-post-text']);
         if (req.headers['x-post-captions'] && req.headers['x-post-captions'] !== 'none') throw new Error('X-Post-Captions must be none or absent');
       } catch (err) {
-        return send(res, 400, postErrorResponse(err));
+        return reject(res, err.message);
       }
       const video = await receiveVideo(req);
       try {
