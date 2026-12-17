@@ -271,7 +271,7 @@ test('poster HTTP workflow with an offline browser', { timeout: 900_000 }, async
   await t.test('validates requests before browser work and keeps readiness passive', async () => {
     assert.equal((await fetch(`${base}/ready`)).status, 503);
     assert.equal((await fetch(`${base}/health`)).status, 200);
-    // The orchestrator retries only a failure the poster confirms happened before any click.
+    // clicked: false tells the orchestrator nothing reached X, so it retries without the uncertainty delay.
     const rejected = async (response) => {
       assert.equal(response.status, 400);
       assert.equal((await response.json()).clicked, false);
