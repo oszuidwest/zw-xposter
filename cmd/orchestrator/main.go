@@ -467,11 +467,6 @@ func (a *app) processItem(ctx context.Context, item *feed.Item, workflow *pollSt
 		slog.Info("another feed entry for this article has or may have its headline on X; waiting", "title", item.Title, "owner_guid", owner)
 		return nil
 	}
-	if entry.PostURL == "" && item.Title == "" {
-		// A new post needs its headline; wait until the feed has one.
-		slog.Info("feed item has no title yet; waiting", "guid", item.GUID, "link", item.Link)
-		return nil
-	}
 
 	if workflow.attempted && !a.cfg.DryRun {
 		select {
@@ -662,6 +657,11 @@ func (a *app) publish(ctx context.Context, item *feed.Item, entry *state.Entry) 
 // A confirmed post that awaits its link reply keeps a pending status with its URL.
 // Preparation and state-save errors stop the poll.
 func (a *app) publishPost(ctx context.Context, item *feed.Item, entry *state.Entry) error {
+	if item.Title == "" {
+		// A new post needs its headline; wait until the feed has one.
+		slog.Info("feed item has no title yet; waiting", "guid", item.GUID, "link", item.Link)
+		return nil
+	}
 	log := slog.With("title", item.Title, "link", item.Link)
 	for {
 		img, video, err := a.prepareMedia(ctx, item, entry)
