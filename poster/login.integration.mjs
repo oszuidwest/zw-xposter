@@ -59,6 +59,7 @@ test('the session check logs in again only after a clear logout; a login code sc
   const recent = async () => (await fetch(`${base}/recent?hours=1`)).json();
   const ready = async () => (await fetch(`${base}/ready`)).json();
 
+  assert.equal((await ready()).loggedIn, null);
   await recent();
   assert.equal((await ready()).loggedIn, true);
   // A page without a visible account button or login prompt touches neither token nor password,
@@ -66,7 +67,7 @@ test('the session check logs in again only after a clear logout; a login code sc
   home = '<header hidden><button><img alt="@fixture_account"></button><a href="/login">Inloggen</a></header><main><img alt="@fixture_account" width="40" height="40"></main>';
   const unclear = (await recent()).error;
   assert.match(unclear, /^session unclear: neither the account nor a login prompt on https:\/\/x\.com\/home.*\(screenshot: /);
-  assert.partialDeepStrictEqual(await ready(), { loggedIn: false, sessionError: unclear });
+  assert.partialDeepStrictEqual(await ready(), { loggedIn: null, sessionError: unclear });
   // Contradicting signals are unclear too. A page that stays unclear gets no new screenshot,
   // and /ready keeps naming the first one.
   home = '<button><img alt="@fixture_account"></button><a href="/login">Inloggen</a>';

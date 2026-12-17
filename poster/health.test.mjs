@@ -42,21 +42,24 @@ test('readiness requires a recent successful session check without login backoff
   }
 });
 
-test('readiness reports that X asked for a login code and why the session check failed', () => {
+test('readiness reports that X asked for a login code, why the session check failed and an unknown login state', () => {
   const status = sessionHealth({
-    loggedIn: false,
+    loggedIn: null,
     checkedAt: now,
     blockedUntil: 0,
     loginCodeRequested: true,
     sessionError: 'session unclear: neither the account nor a login prompt',
     now,
   });
+  assert.equal(status.ready, false);
+  assert.equal(status.body.loggedIn, null);
   assert.equal(status.body.loginCodeRequested, true);
   assert.equal(status.body.sessionError, 'session unclear: neither the account nor a login prompt');
 });
 
-test('session-check jitter stays between thirty and sixty minutes', () => {
-  assert.equal(sessionCheckDelay(() => 0), 30 * 60_000);
-  assert.equal(sessionCheckDelay(() => 1), 60 * 60_000);
-  assert.equal(sessionCheckDelay(() => 0.5), 45 * 60_000);
+test('session-check jitter stays between thirty and sixty minutes; an unknown session is checked after five', () => {
+  assert.equal(sessionCheckDelay(true, () => 0), 30 * 60_000);
+  assert.equal(sessionCheckDelay(false, () => 1), 60 * 60_000);
+  assert.equal(sessionCheckDelay(true, () => 0.5), 45 * 60_000);
+  assert.equal(sessionCheckDelay(null, () => 1), 5 * 60_000);
 });
